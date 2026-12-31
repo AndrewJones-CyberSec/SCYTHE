@@ -18,6 +18,7 @@ const HELP: &str = "Scythe — native compiler and test runner
   scythe build FILE.scy [-o PATH]        Write a native program (default build/NAME)
   scythe run FILE.scy                    Compile and run the program
   scythe test FILE.scy                   Run named tests in separate processes
+  scythe explain CODE                    Explain an error such as E0302 offline
   scythe repair FILE.scy [--apply]       Preview or write a verified correction
   scythe map FILE.scy                    List structs, functions and tests
   scythe inspect FILE.scy NAME           Show one definition and its tests
@@ -67,6 +68,26 @@ fn main() -> ExitCode {
         },
     };
     ExitCode::from(code as u8)
+}
+
+// Embed the same three-column reference that readers see in the repository.
+// Only the explain command reads it. The reference tests check every ID.
+fn explanation(code: &str) -> Option<(&'static str, String)> {
+    if code.len() != 5 || !code.starts_with('E') || !code[1..].bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    include_str!("../docs/errors.md").lines().find_map(|line| {
+        let row = line.strip_prefix("| ")?.strip_suffix(" |")?;
+        let (id, rest) = row.split_once(" | ")?;
+        if id != code {
+            return None;
+        }
+        let (meaning, advice) = rest.split_once(" | ")?;
+        Some((
+            meaning,
+            advice.replace("**Repair**", "Reaper can suggest a correction"),
+        ))
+    })
 }
 
 impl Cli {
@@ -133,6 +154,8 @@ impl Cli {
         match self.command.as_str() {
             "help" | "version" if !self.file.is_empty() => Err("unexpected file argument".into()),
             "help" | "version" => Ok(()),
+            "explain" if self.file.is_empty() => Err("usage: scythe explain CODE".into()),
+            "explain" => Ok(()),
             "inspect" | "callers" | "dependencies" if self.symbol.is_none() => {
                 Err(format!("usage: scythe {} FILE.scy NAME", self.command))
             }
@@ -181,6 +204,24 @@ impl Cli {
                     self.report(json!({"help":HELP}), 0)
                 } else {
                     println!("{HELP}")
+                }
+                return Ok(0);
+            }
+            "explain" => {
+                let code = self.file.to_ascii_uppercase();
+                let Some((meaning, advice)) = explanation(&code) else {
+                    return Ok(self.error(
+                        &format!(
+                            "unknown diagnostic '{}'. Try scythe explain E0302.",
+                            self.file
+                        ),
+                        2,
+                    ));
+                };
+                if self.json {
+                    self.report(json!({"code":code, "meaning":meaning, "advice":advice}), 0);
+                } else {
+                    println!("{code} — {meaning}\n{advice}");
                 }
                 return Ok(0);
             }

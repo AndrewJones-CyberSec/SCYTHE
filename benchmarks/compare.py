@@ -142,7 +142,8 @@ def repair(project, name, malformed, test_count=5):
         require(result["applied"] and result["verified"] and
                 result["verification"]["passed"] == test_count,
                 f"Reaper did not verify the {name} correction")
-        coverage = {"operator": "short circuit", "field_typo": "health and score"}
+        coverage = {"operator": "short circuit", "field_typo": "health and score",
+                    "variable_typo": "health and score"}
         covering_test = coverage.get(name, "recursion")
         require(len(result["edits"]) == 1 and covering_test in result["edits"][0]["exercised_by"],
                 f"Missing test coverage for {name}")
@@ -184,9 +185,11 @@ def rejected_variants(project, variants):
 def verify_player(project):
     call = "hit(mut player, mut rival, 7)"
     fields = 'name: "Andrew", health: 100, score: 0'
-    malformed = project.initial.replace("return player.health", "return player.healht")
-    field_error = rejection(project, "field_typo", malformed)
-    correction = repair(project, "field_typo", malformed, test_count=1)
+    errors, repairs = {}, {}
+    for name, replacement in [("field_typo", "player.healht"), ("variable_typo", "palyer.health")]:
+        malformed = project.initial.replace("return player.health", "return " + replacement)
+        errors[name] = rejection(project, name, malformed)
+        repairs[name] = repair(project, name, malformed, test_count=1)
     rejected = rejected_variants(project, [
         ("missing_mut", call, "hit(player, mut rival, 7)"),
         ("aliased_mut", call, "hit(mut player, mut player, 7)"),
@@ -196,8 +199,8 @@ def verify_player(project):
         ("missing_field", fields, 'name: "Andrew", health: 100'),
         ("duplicate_field", fields, fields + ", health: 90"),
     ])
-    rejected["field_typo"] = field_error
-    return {"rejected": rejected, "repairs": {"field_typo": correction}}
+    rejected.update(errors)
+    return {"rejected": rejected, "repairs": repairs}
 
 
 def conversion_probes(project):

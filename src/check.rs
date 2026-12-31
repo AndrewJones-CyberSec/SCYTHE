@@ -310,6 +310,26 @@ impl<'a> Context<'a> {
         .help("Check the spelling or use let to define it before this line."))
     }
 
+    // Only failed expression reads get suggestions. Never redirect a write
+    // or a mutable argument. Two matching bindings (even shadowed) are ambiguous.
+    fn suggest_variable(&self, error: Diagnostic, name: &Name) -> Diagnostic {
+        if name.text.len() < 3 || self.functions.contains_key(&name.text) {
+            return error;
+        }
+        let mut matches = self
+            .scopes
+            .iter()
+            .flatten()
+            .filter(|(key, _)| one_typo(&name.text, key));
+        match (matches.next(), matches.next()) {
+            (Some((candidate, binding)), None) if candidate.len() >= 3 => error
+                .help(format!("Did you mean the variable '{candidate}'?"))
+                .related(binding.span, "possible match declared here")
+                .edit(name.span, candidate),
+            _ => error,
+        }
+    }
+
     fn writable(&self, name: &mut Name) -> Checked<Binding> {
         let binding = self.resolve(name)?;
         if binding.writable {
@@ -494,7 +514,11 @@ impl<'a> Context<'a> {
             ExprKind::F64(_) => F64,
             ExprKind::Str(_) => Str,
             ExprKind::Bool(_) => Bool,
-            ExprKind::Var(name) => self.resolve(name)?.ty,
+            ExprKind::Var(name) => {
+                self.resolve(name)
+                    .map_err(|err| self.suggest_variable(err, name))?
+                    .ty
+            }
             ExprKind::Mut(name) => {
                 return Err(Diagnostic::new(
                     "E0702",

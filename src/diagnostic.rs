@@ -193,6 +193,7 @@ impl Diagnostic {
         if let Some(help) = &self.details.help {
             let _ = writeln!(result, "  help: {}", visible(help));
         }
+        let _ = writeln!(result, "  Learn more with scythe explain {}", self.code);
         if self.edit.is_some() {
             let _ = writeln!(
                 result,

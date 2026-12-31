@@ -65,6 +65,14 @@ A decimal is a native 64-bit `float`. Write `2.5f32` for 32-bit values.
 Use `float(count)` to convert an integer before division. A number's type
 stays fixed, even when you reassign it.
 
+## Understand an error
+
+Run `scythe check examples/broken/variable.scy`. The error points at
+`damgae`. Use `scythe explain E0302` to look up the ID offline, then
+`scythe repair examples/broken/variable.scy` to see the proposed change
+to `damage`. Check which test reached the edit. Preview leaves the source
+untouched.
+
 ## Try Reaper
 
 Use a copy so the broken example remains available. Preview is the default.
@@ -80,8 +88,8 @@ scythe run build/demo.scy
 You should see `=>` change to `>=` and the program print `true`. Try
 `typo.scy`, `parenthesis.scy` and `field.scy` from the same folder. Reaper
 can also fix a unique function spelling mistake, close an unambiguous
-missing parenthesis and correct a misspelled field read. It leaves writes
-to unknown fields for manual review.
+missing parenthesis and correct misspelled variable and field reads.
+It leaves unknown assignment targets and `mut` arguments for manual review.
 
 Reaper previews exact edits and runs the candidate's tests. It refuses to
 edit tests or write untested changes. Every edited expression must execute in

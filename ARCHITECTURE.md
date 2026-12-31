@@ -69,6 +69,13 @@ to invalidate changes to layouts, even for an unrelated type.
 
 ## Reaper verification
 
+For a misspelled variable read, only a failed lookup searches the active
+scopes for a single spelling correction. The spelling and candidate must each
+have at least three characters. Shadowed matches are ambiguous. Never
+redirect writes or `mut` arguments. A successful lookup takes its usual path.
+The CLI embeds the diagnostic table from `docs/errors.md` for offline
+`scythe explain` queries. No advice or suggestions enter compiled programs.
+
 The first diagnostic with a precise correction starts a new in-memory
 candidate. Reaper maps offsets through previous changes, checks UTF-8
 boundaries and rejects overlaps, changes in tests or more than 16 edits.

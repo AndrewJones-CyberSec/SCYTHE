@@ -48,10 +48,11 @@ binary hashes, host CPU, inputs, expected answers, test counts and raw samples.
   25 starting from 100 and a hit that exceeds the remaining health.
   Both compilers must reject a missing `mut`, the same player passed twice
   as `mut`, a write through a read-only parameter, and unknown, mistyped,
-  missing or duplicate fields. A separate copy contains `player.healht`.
-  Reaper must restore `player.health` and show that the test reached the
-  edited expression. Blood 0.0.28 suggests the correct name during checking
-  and leaves the file unchanged when asked to apply lint fixes.
+  missing or duplicate fields. Separate copies contain `player.healht`
+  and `palyer.health`. For each, Reaper must restore `player.health` and show
+  that the test reached the edited expression. Check how Blood 0.0.28
+  handles the same two typos. The archived `6ce67f6` report predates the
+  variable spelling rule and only checks the field typo.
 - `physics` steps a bouncing projectile in double precision (`f64`).
   The vertical speed starts at 6 and drops by 0.125 each frame. The
   projectile lands every 95 frames. The reference adds `t * (95 - t) / 2`

@@ -200,3 +200,43 @@ fn documented_integer_traps_have_lines_but_input_failures_do_not() {
         }
     }
 }
+
+#[test]
+fn explain_matches_every_diagnostic_without_a_source_file_or_clang() {
+    let dir = tempfile::tempdir().unwrap();
+    let explain = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_scythe"))
+            .current_dir(dir.path())
+            .env("SCYTHE_CLANG", dir.path().join("absent"))
+            .arg("explain")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for code in codes_in_compiler() {
+        let output = common::success(explain(&[&code, "--json"]));
+        let result: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(result["code"], code);
+        assert_eq!(result["command"], "explain");
+        assert_eq!(result["ok"], true);
+        for key in ["meaning", "advice"] {
+            assert!(!result[key].as_str().unwrap().is_empty());
+        }
+    }
+    let human = common::success(explain(&["e0302"]));
+    assert!(human.contains("E0302") && human.contains("damage") && human.contains("Reaper"));
+    for args in [
+        vec![],
+        vec!["E0000"],
+        vec!["E030"],
+        vec!["Code"],
+        vec!["E0302", "extra"],
+        vec!["E0302", "--apply"],
+    ] {
+        let result = explain(&[args.as_slice(), &["--json"]].concat());
+        assert_eq!(result.status.code(), Some(2));
+        let error: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(error["ok"], false);
+        assert!(error["error"].is_string());
+    }
+}

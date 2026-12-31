@@ -5,6 +5,10 @@ return a plain error without an ID. Update it in the same commit that
 adds or changes a code. The first diagnostic stops the check, so fix it and
 check again. Add `--json` for exact spans, related definitions and suggested edits.
 
+Run `scythe explain E0302` to look up any source code below offline.
+Add `--json` for the code, meaning and advice. An unknown ID exits with
+status 2. The lookup needs no source file, toolchain or network connection.
+
 **Repair** means Reaper can propose a correction in some cases. The rules
 check specific ambiguity patterns. A unique candidate can still differ
 from the author's intent. Check the preview and the assertions. Applying
@@ -48,7 +52,7 @@ requires fresh passing tests that exercise every edited expression.
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | E0301 | Name already defined | Rename one. This covers functions, structs, fields, tests, variables and repeated initializers |
-| E0302 | Unknown variable | Check the spelling or add a `let` above |
+| E0302 | Unknown variable | Check the spelling or define it with `let` before use. For example, `return health - damgae` may need `damage`. **Repair** for reads only |
 | E0303 | Unknown function | Check the name and argument count. **Repair** |
 | E0304 | Assignment to a `for` counter | Use a separate `let` |
 | E0305 | Struct has no such field | Check the struct. **Repair** for reads only |
@@ -58,7 +62,7 @@ requires fresh passing tests that exercise every edited expression.
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| E0401 | Wrong type | Compare the expected and found types. Nothing converts implicitly |
+| E0401 | Wrong type | Compare the expected and found types. For example, use `float(count) / 2.0` to divide an integer count by a decimal. Conversions are explicit |
 | E0402 | Function returns no value | Call it on its own line |
 | E0403 | Wrong number of arguments | Check the expected count. User functions also have a declaration note |
 | E0404 | Struct has no fields | Add at least one |

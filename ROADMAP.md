@@ -114,8 +114,8 @@ See [open decisions](docs/guidance.md#open-decisions) for additional context.
 
 ## Reaper acceptance criteria
 
-The first four rules work offline. They correct a unique misspelled function
-name, correct a unique misspelled field read, close an unambiguous missing
+Five rules work offline. They correct unique spelling mistakes in function
+calls, field reads and variable reads, close an unambiguous missing
 parenthesis and replace a transposed comparison operator such as `=>`. Decline
 ambiguous matches. Never rewrite text inside comments or string literals for these rules.
 

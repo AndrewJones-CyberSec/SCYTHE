@@ -4,8 +4,14 @@ use serde_json::Value;
 use std::{fs, process::Command};
 
 #[test]
-fn three_corrections_preview_apply_and_repeat() {
+fn corrections_preview_apply_and_repeat() {
     for (src, before, after, output) in [
+        (
+            include_str!("../examples/broken/variable.scy"),
+            "damgae",
+            "damage",
+            "75\n",
+        ),
         (
             include_str!("../examples/broken/typo.scy"),
             "pritn",
@@ -187,4 +193,72 @@ fn apply_leaves_hard_linked_sources_intact() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("multiple hard links"));
     assert_eq!(fs::read_to_string(other).unwrap(), src);
     assert_eq!(fs::read_to_string(f.file).unwrap(), src);
+}
+
+#[test]
+fn variable_typo_fixes_only_a_unique_in_scope_read() {
+    let src = r#"fn f(health:int)->int {
+    // healht is misspelled
+    let label = "healht"
+    if health > 0 { return healht }
+    return 0
+}
+test "positive" { assert f(5) == 5 }
+test "skipped" { assert f(0) == 0 }
+"#;
+    let f = Fixture::new(src);
+    let edit: Value =
+        serde_json::from_str(&success(f.cli("repair", &["--apply", "--json"]))).unwrap();
+    assert_eq!(edit["edits"][0]["code"], "E0302");
+    assert_eq!(
+        edit["edits"][0]["exercised_by"],
+        serde_json::json!(["positive"])
+    );
+    assert_eq!(
+        fs::read_to_string(&f.file).unwrap(),
+        src.replace("return healht", "return health")
+    );
+}
+
+#[test]
+fn variable_rule_refuses_ambiguity_writes_and_invisible_names() {
+    for src in [
+        "fn f(score:int, shore:int) { print(store) }",
+        "fn f(score:int) { if true { let score=2; print(socre) } }",
+        "fn f() { if true { let score=2 }; print(socre) }",
+        "fn f() { print(socre); let score=2 }",
+        "fn f(score:int) { socre = 5 }",
+        "fn f(score:int) { socre += 5 }",
+        "struct P{x:int} fn f(player:P) { palyer.x = 5 }",
+        "fn f(mut score:int) { f(mut socre) }",
+        "fn f(x:int) { print(y) }",
+        "fn f(prnit:int) { print(print) }",
+    ] {
+        let f = Fixture::new(src);
+        let result = f.cli("repair", &["--apply", "--json"]);
+        assert_eq!(result.status.code(), Some(1), "{src}");
+        let j: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(j["edits"], serde_json::json!([]), "{src}: {j}");
+        assert!(
+            j["reason"].as_str().unwrap().contains("E0302"),
+            "{src}: {j}"
+        );
+        assert_eq!(fs::read_to_string(&f.file).unwrap(), src);
+    }
+}
+
+#[test]
+fn variable_rule_requires_tests_to_reach_the_read_and_pass() {
+    for src in [
+        r#"fn f(score:int)->bool {return score == 0 || socre > 2}
+           test "only skips" {assert f(0)}"#,
+        r#"fn f(score:int)->int {return socre}
+           test "fails" {assert f(3) == 4}"#,
+        r#"test "no edits here" { let score = 4; assert socre == 4 }"#,
+    ] {
+        let f = Fixture::new(src);
+        let result = f.cli("repair", &["--apply", "--json"]);
+        assert_eq!(result.status.code(), Some(1), "{src}");
+        assert_eq!(fs::read_to_string(&f.file).unwrap(), src);
+    }
 }

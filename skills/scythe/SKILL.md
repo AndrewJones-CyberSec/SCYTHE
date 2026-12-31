@@ -41,14 +41,15 @@ Avoid string concatenation, array syntax and imports in this version.
 ## Inspect and fix
 
 1. Run `scythe check FILE.scy --json`. Address the first diagnostic, then
-   recheck. Byte ranges are zero-based and end-exclusive. Human line and
+   recheck. Use `scythe explain E0302 --json` with the reported ID for
+   the meaning and advice without opening a source file. Byte ranges are zero-based and end-exclusive. Human line and
    column numbers begin at one. Never use a byte offset as a character index.
 2. On a clean check, use `map FILE.scy` to find symbols, `inspect FILE.scy NAME`
    for exact source and reaching tests, `callers FILE.scy NAME` for direct
    use sites and `dependencies FILE.scy NAME` for transitively called functions.
    Prefix each command with `scythe`. Use `--json` for machine consumption.
 3. With trusted source, use `scythe repair FILE.scy --dry-run --json` on
-   function spelling, field reads, missing `)` or transposed comparisons.
+   function spelling, variable or field reads, missing `)` or transposed comparisons.
    Review the changes. Check `verified` and the `exercised_by` list for every
    edit. A successful preview can contain an unverified suggestion.
 4. Use `scythe repair FILE.scy --apply` only when authorized to modify source.

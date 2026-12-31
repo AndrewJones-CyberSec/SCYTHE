@@ -12,8 +12,20 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
 3. Run `cargo test --locked`, then `cargo build --release --locked`. Use
    `target/release/scythe run examples/player_health.scy`.
 4. Continue in [roadmap order](ROADMAP.md).
-   The next tool milestone is 0.0.2. Start with an explanation for a real
-   diagnostic and a regression case for each new Reaper rule.
+   Continue 0.0.2 with formatting, linting and a beginner guide.
+
+## 0.0.2 tools in progress
+
+- `scythe explain E0302` and `--json` work offline for all 47 error codes.
+  The embedded text comes from `docs/errors.md`. The fifth Reaper rule
+  handles unique variable reads. Try `scythe repair examples/broken/variable.scy`.
+  It refuses ambiguous spellings, writes, `mut` arguments and edits in tests.
+  Uncovered expressions and failing tests block application.
+- `cargo test --locked --offline` and its `--release` variant passed 109
+  tests each on Linux. `python3 -B benchmarks/compare.py --verify-only`
+  passed 10 tests, 20 rejections and 8 traps per compiler with Clang 19.1.7.
+  Reaper restored and retested all five cases. Blood lint refused the
+  misspelled variable during loading and fixed its redundant clone control.
 
 ## Native Windows x64
 
