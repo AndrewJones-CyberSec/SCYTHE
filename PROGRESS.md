@@ -14,6 +14,14 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
 4. Next add native floats, test the numeric edge cases and time the
    expanded [paired workloads](benchmarks/README.md) against Blood.
 
+## Documentation review, awaiting a check
+
+- Branch `docs/codex-guidance`, based on `40ce812`, adds [guidance](docs/guidance.md)
+  and an [error reference](docs/errors.md). It also completes the grammar and
+  adds suggestions to the [roadmap](ROADMAP.md). It changes no source code.
+- Written from reading the code. Nothing was built or run. Check the new claims
+  against the compiler, then replace this section with the outcome.
+
 ## Player checkpoint
 
 - The original [Player program](examples/player.scy) prints 75. Its two tests

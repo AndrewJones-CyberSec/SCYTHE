@@ -7,7 +7,8 @@ description: Write, inspect, test and repair single-file Scythe programs with Sc
 
 Start with `scythe version` and `scythe --help`. In the source checkout
 `cargo build --locked --release` produces `target/release/scythe`.
-See [the language specification](../../LANGUAGE_SPEC.md) for the exact rules.
+See [the language specification](../../LANGUAGE_SPEC.md) for the exact rules
+and [the error reference](../../docs/errors.md) for diagnostic and exit codes.
 
 ## Write a small program
 
