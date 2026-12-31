@@ -18,6 +18,8 @@ const HELP: &str = "Scythe — native compiler and test runner
   scythe build FILE.scy [-o PATH]        Write a native program (default build/NAME)
   scythe run FILE.scy                    Compile and run the program
   scythe test FILE.scy                   Run named tests in separate processes
+  scythe fmt FILE.scy                   Preview formatting without changing the file
+  scythe lint FILE.scy                  Find functions unreachable from main or tests
   scythe explain CODE                    Explain an error such as E0302 offline
   scythe repair FILE.scy [--apply]       Preview or write a verified correction
   scythe map FILE.scy                    List structs, functions and tests
@@ -27,6 +29,8 @@ const HELP: &str = "Scythe — native compiler and test runner
   scythe version                         Show the compiler version
 
 Options
+  --check       Fail if fmt would change the file
+  --write       Save formatted source with fmt
   --clean       Execute all tests and refresh the test cache
   --dry-run     Preview a repair without writing (the default)
   --release     Optimize build, run or test with LLVM -O3
@@ -41,6 +45,8 @@ struct Cli {
     output: Option<PathBuf>,
     release: bool,
     clean: bool,
+    fmt_check: bool,
+    write: bool,
     apply: bool,
     dry_run: bool,
     json: bool,
@@ -73,7 +79,10 @@ fn main() -> ExitCode {
 // Embed the same three-column reference that readers see in the repository.
 // Only the explain command reads it. The reference tests check every ID.
 fn explanation(code: &str) -> Option<(&'static str, String)> {
-    if code.len() != 5 || !code.starts_with('E') || !code[1..].bytes().all(|b| b.is_ascii_digit()) {
+    if code.len() != 5
+        || !code.starts_with(['E', 'W'])
+        || !code[1..].bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     include_str!("../docs/errors.md").lines().find_map(|line| {
@@ -107,6 +116,8 @@ impl Cli {
                     }
                     "--json" => {}
                     "--clean" => self.clean = true,
+                    "--check" => self.fmt_check = true,
+                    "--write" => self.write = true,
                     "--apply" => self.apply = true,
                     "--dry-run" => self.dry_run = true,
                     "--release" => self.release = true,
@@ -142,6 +153,12 @@ impl Cli {
         if self.apply && self.dry_run {
             return Err("choose either --apply or --dry-run".into());
         }
+        if (self.fmt_check || self.write) && self.command != "fmt" {
+            return Err("--check and --write require scythe fmt".into());
+        }
+        if self.fmt_check && self.write {
+            return Err("choose either --check or --write".into());
+        }
         if self.clean && self.command != "test" {
             return Err("--clean requires scythe test".into());
         }
@@ -159,8 +176,8 @@ impl Cli {
             "inspect" | "callers" | "dependencies" if self.symbol.is_none() => {
                 Err(format!("usage: scythe {} FILE.scy NAME", self.command))
             }
-            "run" | "build" | "check" | "test" | "repair" | "map" | "inspect" | "callers"
-            | "dependencies" => {
+            "run" | "build" | "check" | "test" | "repair" | "fmt" | "lint" | "map" | "inspect"
+            | "callers" | "dependencies" => {
                 if !self.file.ends_with(".scy") {
                     return Err(format!("usage: scythe {} FILE.scy", self.command));
                 }
@@ -195,6 +212,43 @@ impl Cli {
             eprint!("{}", diag.render(&self.file, source));
         }
         1
+    }
+
+    fn format_file(&self, file: &Path, source: &str) -> io::Result<i32> {
+        let formatted = match scythe::format::format_source(source) {
+            Ok(text) => text,
+            Err(diag) => return Ok(self.diagnose(diag, source)),
+        };
+        let changed = formatted != source;
+        if changed && !scythe::format::same_tokens(source, &formatted) {
+            return Err(io::Error::other(
+                "Formatting would change tokens. No changes written.",
+            ));
+        }
+        let written = self.write && changed;
+        if written {
+            scythe::source::replace_if_unchanged(file, source, &formatted)?;
+        }
+        let status = i32::from(self.fmt_check && changed);
+        if self.json {
+            let mut result = json!({"file":self.file, "changed":changed, "written":written});
+            if !self.write && !self.fmt_check {
+                result["formatted"] = json!(formatted);
+            }
+            self.report(result, status);
+        } else if self.fmt_check || self.write {
+            let message = if written {
+                "Formatted"
+            } else if changed {
+                "Would reformat"
+            } else {
+                "Already formatted"
+            };
+            println!("{message} {}", visible(&self.file));
+        } else {
+            print!("{formatted}");
+        }
+        Ok(status)
     }
 
     fn execute(&self) -> io::Result<i32> {
@@ -238,6 +292,9 @@ impl Cli {
         let file = Path::new(&self.file);
         let source = fs::read_to_string(file)
             .map_err(|e| io::Error::new(e.kind(), format!("cannot read {} ({e})", self.file)))?;
+        if self.command == "fmt" {
+            return self.format_file(file, &source);
+        }
         if self.command == "repair" {
             let report = reaper::repair(file, &source, self.apply)?;
             let code = i32::from(!report.ok());
@@ -276,6 +333,18 @@ impl Cli {
                     }
                     Err(error) => Ok(self.error(&error, 1)),
                 }
+            }
+            "lint" => {
+                let (text, findings) = scythe::query::lint(&program, &self.file, &source);
+                let status = i32::from(!findings.is_empty());
+                if self.json {
+                    self.report(json!({"findings": findings}), status);
+                } else if findings.is_empty() {
+                    println!("No lint warnings in {}", visible(&self.file));
+                } else {
+                    print!("{text}");
+                }
+                Ok(status)
             }
             "check" => {
                 if self.json {

@@ -2,7 +2,8 @@
 
 Scythe is an experimental compiled language for AI and game development.
 The `dev` branch builds a native single-file compiler, ScytheC 0.0.1-dev.
-This is early development software.
+This is early development software. [Write your first Scythe program](docs/first-program.md)
+to move a player, test the result and use Reaper to fix a typo.
 
 ## Windows x64
 
@@ -96,6 +97,18 @@ edit tests or write untested changes. Every edited expression must execute in
 a passing test. That verifies execution and the assertions you wrote. It
 cannot prove a change matches your intent. Review the preview and include
 meaningful tests. Only run builds, tests and repairs on trusted code.
+
+## Format and lint
+
+`scythe fmt examples/jump.scy` previews the formatted file. Add `--check`
+to report differences without printing the source, or `--write` to save
+spacing and indentation changes. Comments, literals and line endings stay
+intact. Formatting requires valid syntax. Name and type errors can wait.
+
+`scythe lint examples/jump.scy` reports functions unreachable from `main`
+and the file's tests. It follows calls through recursion and both sides
+of conditions. It never deletes code. Use `--json` on either tool for
+machine-readable output. Both work without Clang.
 
 ## Inspect a program
 

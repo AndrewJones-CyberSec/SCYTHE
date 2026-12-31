@@ -132,6 +132,15 @@ ambiguous matches. Never rewrite text inside comments or string literals for the
    repeat application and a candidate that compiles but breaks a test.
    Never hide diagnostics, weaken safety, edit expected results or remove tests.
 
+## 0.0.2 tool checks
+
+- [x] Explain every documented source error offline, including JSON output.
+- [x] Verify unique variable read repairs and refuse uncertain edits.
+- [x] Preview, check and save whitespace formatting. Preserve source tokens,
+      line endings and comments. Test repeat formatting and linked files.
+- [x] Warn about unreachable functions through the call graph, including cycles.
+- [x] Run the [beginner guide](docs/first-program.md) from source to a release build.
+
 ## Measuring progress
 
 Record the commit, machine, tool versions, flags, inputs, repeated samples and

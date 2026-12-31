@@ -96,6 +96,20 @@ against stale edits during verification, but concurrent editors do not share
 a lock. Do not save another change during repair. Symlinks, hard-linked
 files and read-only inputs are refused for writes.
 
+## Formatting and lint
+
+The formatter parses first, then uses the lexer on each line to adjust
+whitespace around tokens. It preserves comments and raw literal spelling.
+The CLI compares the original and formatted token streams, including
+newline boundaries, before accepting a change. Explicit writes share
+the guarded replacement in `src/source.rs` with Reaper.
+
+Lint uses the existing call graph. It takes `main` and every test as
+roots, then reports W0001 in source order for functions outside the
+reachable set. Conditional calls count even in constant branches. A
+file without roots can be a collection of helpers, so lint skips the
+rule. Neither command executes the user's program.
+
 ## Incremental test results
 
 The graph records call sites and walks dependencies iteratively through

@@ -5,7 +5,7 @@ return a plain error without an ID. Update it in the same commit that
 adds or changes a code. The first diagnostic stops the check, so fix it and
 check again. Add `--json` for exact spans, related definitions and suggested edits.
 
-Run `scythe explain E0302` to look up any source code below offline.
+Run `scythe explain E0302` to look up a diagnostic ID offline.
 Add `--json` for the code, meaning and advice. An unknown ID exits with
 status 2. The lookup needs no source file, toolchain or network connection.
 
@@ -90,6 +90,17 @@ requires fresh passing tests that exercise every edited expression.
 | E0702 | `mut` where it is not accepted | Remove it, or make the parameter `mut` |
 | E0703 | `mut` missing from an argument | Write `mut name` at the call |
 | E0704 | Variable used again beside its own `mut` argument | Save the other value with `let` first |
+
+## Lint warnings
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| W0001 | No call path from `main` or a test reaches this function | Check the spelling at the intended call site. Add a meaningful test or remove the function if obsolete |
+
+`scythe lint` checks all branches and follows calls through recursion.
+It skips this warning in files without `main` or tests. Warnings exit 1
+for lint and do not prevent a build. Use `scythe explain W0001` for advice.
+`scythe fmt --check` also exits 1 when formatting would change the source.
 
 ## Runtime errors
 

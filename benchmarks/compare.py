@@ -200,7 +200,24 @@ def verify_player(project):
         ("duplicate_field", fields, fields + ", health: 90"),
     ])
     rejected.update(errors)
-    return {"rejected": rejected, "repairs": repairs}
+
+    # The same unused helper is valid in both languages. Never remove it automatically.
+    declaration = ("priv fn unused_bonus() -> i64" if project.lang == "blood"
+                   else "fn unused_bonus() -> int")
+    with_unused = project.initial + "\n" + declaration + " { return 10 }\n"
+    project.write(with_unused)
+    if project.lang == "blood":
+        proc, _ = project.call("lint", "--dead", "--json", status=1)
+        findings = json.loads(proc.stdout)["dead"]["dead"]
+        names = [row["name"].removeprefix("twins.") for row in findings]
+    else:
+        proc, _ = project.call("lint", "--json", status=1)
+        names = [row["name"] for row in json.loads(proc.stdout)["findings"]]
+        project.call("fmt", "--check")
+    require(names == ["unused_bonus"] and project.file.read_text(encoding="utf-8") == with_unused,
+            f"{project.lang} failed the read-only dead function check")
+    project.write(project.initial)
+    return {"rejected": rejected, "repairs": repairs, "unreachable": names}
 
 
 def conversion_probes(project):
@@ -532,6 +549,7 @@ def main():
                        for fixture in report["verified"].values())
         print(f"{lang}: {tests} passing tests, {len(parity['traps'])} expected traps,"
               f" {rejected} invalid inputs rejected")
+        print("  unreachable:", ", ".join(report["verified"]["player"][lang]["unreachable"]))
         for case in ("parity", "player"):
             repairs = report["verified"][case][lang]["repairs"]
             print("  " + ", ".join(f"{name}: {state}" for name, state in repairs.items()))

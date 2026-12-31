@@ -88,6 +88,12 @@ This release binary and the source checkout above are separate revisions.
 | Convert NaN or infinity to an integer | Stops with a line number | Zero for NaN, signed limit for infinity |
 | Redundant integer clone | No clone operation in this subset | Lint removed the clone and tests passed |
 
+With Clang 23.1.8 the paired checks also exercised a new unreachable
+function case. `scythe lint` and `blood lint --dead` identified only the
+added `unused_bonus` helper, leaving both files intact. Blood 0.0.28
+reported that formatting was unimplemented. See the [Clang 23 Player
+study](../benchmarks/PLAYER_UNROLL.md) for the change in loop shape.
+
 The repair experiments target different capabilities. Blood also supports
 ownership checking, packages, property testing, richer data types and service
 substitution that Scythe has yet to implement.

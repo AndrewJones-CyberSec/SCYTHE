@@ -9,6 +9,39 @@ use crate::{
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, fmt::Write};
 
+/// A file without an entry or tests may just be a collection of helpers.
+pub fn lint(program: &Program, file: &str, source: &str) -> (String, Vec<Value>) {
+    let graph = Graph::new(program);
+    let main = graph.function("main");
+    if main.is_none() && program.tests.is_empty() {
+        return (String::new(), Vec::new());
+    }
+    let roots = main
+        .into_iter()
+        .map(Definition::Function)
+        .chain((0..program.tests.len()).map(Definition::Test));
+    let mut live = graph.reachable(roots).into_iter().peekable();
+    let mut text = String::new();
+    let mut warnings = Vec::new();
+    let lines = Lines::new(source);
+    for (i, f) in program.functions.iter().enumerate() {
+        if live.next_if_eq(&i).is_some() {
+            continue;
+        }
+        let name = &f.name;
+        let (line, col) = lines.location(source, name.span.start);
+        let message = format!("No call path from main or a test reaches '{}'.", name.text);
+        let _ = writeln!(
+            text,
+            "warning[W0001] {message}\n  --> {}:{line}:{col}",
+            visible(file)
+        );
+        warnings.push(json!({"code":"W0001", "severity":"warning", "file":file,
+            "name": name.text, "message":message, "span":lines.range(source,name.span)}));
+    }
+    (text, warnings)
+}
+
 /// The program and source must come from the same successful analysis.
 pub fn query(
     command: &str,

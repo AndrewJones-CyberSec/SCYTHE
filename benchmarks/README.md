@@ -53,6 +53,10 @@ binary hashes, host CPU, inputs, expected answers, test counts and raw samples.
   that the test reached the edited expression. Check how Blood 0.0.28
   handles the same two typos. The archived `6ce67f6` report predates the
   variable spelling rule and only checks the field typo.
+  A separate probe adds one unused helper. `scythe lint` and `blood lint
+  --dead` must identify just `unused_bonus` without editing the file.
+  `scythe fmt --check` must accept the example. Blood 0.0.28 does not
+  implement `fmt`.
 - `physics` steps a bouncing projectile in double precision (`f64`).
   The vertical speed starts at 6 and drops by 0.125 each frame. The
   projectile lands every 95 frames. The reference adds `t * (95 - t) / 2`

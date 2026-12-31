@@ -12,9 +12,34 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
 3. Run `cargo test --locked`, then `cargo build --release --locked`. Use
    `target/release/scythe run examples/player_health.scy`.
 4. Continue in [roadmap order](ROADMAP.md).
-   Continue 0.0.2 with formatting, linting and a beginner guide.
+   The first 0.0.2 tools are in place. For 0.0.3, read the nested structs
+   and arrays section of [guidance](docs/guidance.md#nested-structs-and-arrays).
+   Start with a test for reading a nested field and one rejecting a recursive
+   value layout. Plan single evaluation of assignment targets before adding
+   writes. Record string and ownership decisions before growable types.
 
-## 0.0.2 tools in progress
+## 0.0.2 tool checks
+
+- `scythe fmt` previews by default. `--check` reports differences and
+  `--write` uses the same guarded file replacement as Reaper. The CLI
+  verifies token and line break equivalence. `scythe lint` reports W0001
+  for functions unreachable from main or any test. These commands and
+  `explain` need no linker. The development version string remains
+  `0.0.1-dev`. No release was published.
+- Ran [the guide](docs/first-program.md) through the deliberate typo,
+  covered repair, formatting, unused function warning and release build.
+  The final program printed 6 and 10. The original Windows archive at
+  `6ce67f6` does not include the new commands.
+- `cargo fmt --all -- --check` and `cargo clippy --all-targets --locked
+  --offline -- -D warnings` passed. `cargo test --locked --offline` and
+  `cargo test --locked --offline --release` each passed 114 Linux tests.
+  The earlier explanation and repair checkpoint passed 108 Windows GNU
+  release tests under Wine. Keep those separate from the owner's report.
+- `python3 -B benchmarks/compare.py --verify-only --clang /workspace/scratch/recheck/llvm/bin/clang`
+  with Clang 23.1.8 passed the paired checks below and both linters found
+  only `unused_bonus` in the modified copy of Player.
+
+### Explanations and Reaper
 
 - `scythe explain E0302` and `--json` work offline for all 47 error codes.
   The embedded text comes from `docs/errors.md`. The fifth Reaper rule

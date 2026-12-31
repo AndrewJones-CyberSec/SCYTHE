@@ -34,7 +34,8 @@ the order of work.
   `export PATH="$PWD/target/release:$PATH"` activates the binary.
   On the original cloud host first source `/workspace/.scythe-tools/env`.
 - Use `cargo test --locked --lib parser` for parser work, `--test llvm` for
-  native behavior, `--test reaper` for repairs, and `--test cache` for
+  native behavior, `--test reaper` for repairs, `--test reference` for
+  explanations, `--test tools` for formatting and lint, and `--test cache` for
   invalidation. Before pushing run `cargo fmt --all -- --check`,
   `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked`.
   For releases also run `cargo test --release --locked` and the examples.

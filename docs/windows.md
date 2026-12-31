@@ -43,6 +43,21 @@ To test Reaper without changing an example, start with a new file name.
 The preview should suggest health and identify a passing test. Applying
 changes only the copy. The last command prints true.
 
+## Tools added after the native check
+
+On a newer build, check `.\scythe.exe --help` for the following commands.
+The original `6ce67f6` archive predates them.
+
+```powershell
+.\scythe.exe explain E0302
+.\scythe.exe repair examples\broken\variable.scy
+.\scythe.exe fmt examples\jump.scy --check
+.\scythe.exe lint examples\jump.scy
+```
+
+See the [first program guide](first-program.md) to try a repair on your
+own example.
+
 ## Build from source
 
 Install Rust 1.85 or later via rustup, including the stable
