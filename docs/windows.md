@@ -1,10 +1,20 @@
 # Scythe on Windows x64
 
 The Windows build runs the same parser, checker, LLVM backend, test runner
-and Reaper as Linux. It produces native console programs. The tested
-configuration is a 64-bit Windows GNU build, LLVM-MinGW UCRT and Wine 10 on
-Linux. A physical or virtual Windows installation still needs verification.
-There is no code-signing certificate or installer in this development build.
+and Reaper as Linux. It produces native console programs. The portable
+build uses the Windows GNU target and LLVM-MinGW UCRT. This development
+build is unsigned and has no installer.
+
+## What was tested
+
+The project owner tested the portable build at `6ce67f6` on native Windows
+x64. All 11 examples built in development and release modes. Their 18
+Scythe tests passed in each mode. Reaper repaired all four broken examples
+with `--apply`. The RPG reached KEEPER OF THE TIDE.
+
+The owner did not run the Rust test suite on native Windows. The separate
+cross-build check ran 104 Rust release tests under Wine 10 on Linux.
+The native source-build instructions below still need independent verification.
 
 ## Start with a portable build
 

@@ -11,10 +11,29 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
    activate Rust 1.85.1 and Clang 19.1.7. Otherwise see [README](README.md).
 3. Run `cargo test --locked`, then `cargo build --release --locked`. Use
    `target/release/scythe run examples/player_health.scy`.
-4. Test the [Windows guide](docs/windows.md) on a native Windows x64
-   system when available. Continue in [roadmap order](ROADMAP.md).
+4. Continue in [roadmap order](ROADMAP.md).
    The next tool milestone is 0.0.2. Start with an explanation for a real
    diagnostic and a regression case for each new Reaper rule.
+
+## Native Windows x64
+
+The owner tested the portable build from `6ce67f6` on native Windows x64.
+All 11 examples built in both development and release modes. All 18 example
+tests passed in each mode. Reaper repaired all four broken examples with
+`--apply`. The RPG reached KEEPER OF THE TIDE. The Rust test suite was
+not run on native Windows. See the [Windows guide](docs/windows.md) for
+the separate source build and Wine checks.
+
+## Player recheck
+
+- [The Player study](benchmarks/PLAYER_UNROLL.md) now includes the owner's
+  Ryzen 7 9800X3D result on Fedora WSL. With the same `40ce812` compiler
+  and Blood 0.0.28 on the cloud Xeon, the generic Player loops compiled
+  to one update each under Clang 19.1.7 and one for Scythe versus two for
+  Blood under 23.1.8. The original finding below is specific to Clang 19.
+- Verified `--long-player` using the documented command and `--verify-only`.
+  The controls request two updates for Scythe and one for Blood. Inspect
+  both back edges before interpreting the measurements.
 
 ## Paired release measurements
 
@@ -61,9 +80,9 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
 - Linux `cargo test --offline --locked` and the `--release` run passed 105
   tests each. Clippy passed for both target triples. GNU Windows testing
   passed 104 release tests under Wine. The Unix symlink test is platform-specific.
-  No native Windows machine or MSVC test was available.
+  That cloud run used Wine. MSVC remains untested.
 - The [Player investigation](benchmarks/PLAYER_UNROLL.md) found one update
-  per pass in both compilers. Forcing two updates won 10/24 Player pairs
+  per pass in both compilers with Clang 19.1.7. Forcing two updates won 10/24 Player pairs
   and gave mixed results elsewhere. Preserve the current safety checks and
   LLVM defaults. The next performance question is why the game loop improved
   with forced unrolling while the physics loop slowed down.
@@ -111,8 +130,7 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
   consider unchecked indexing. Shared tools cannot guarantee matching output
   cost. Interoperability already has a roadmap slot. Keep bounds checks
   unless the compiler proves them redundant. The milestone order is unchanged.
-- The owner separately requested Windows support. Verify a Windows compiler
-  and its generated executables, distinguishing Wine from a native Windows host.
+- The [native Windows check](#native-windows-x64) covers the portable build.
 
 ## Player checkpoint
 

@@ -1,10 +1,48 @@
 # Does unrolling the Player loop twice help?
 
-**Keep LLVM's default unrolling policy for now.** In this run, Scythe and
-Blood each compiled one Player update per loop pass. Forcing two updates
-did not give Scythe a consistent speedup.
+**The loop shape depends on the toolchain.** On the same cloud CPU,
+Clang 19.1.7 produced one update per pass for both languages. With Clang
+23.1.8, Blood does two and Scythe does one. Both keep the live Player
+values in registers. These results give us a reason to study loop
+optimization while keeping the current struct design.
 
-## Reproduce
+## Clang 23.1.8 recheck
+
+The owner reported a Ryzen 7 9800X3D running Fedora under WSL at
+`40ce812`. At 1,500,000,000 frames, the median of ten runs was 1,170 ms
+for Blood and 1,459 ms for Scythe. Scythe took 24.7% longer. The observed
+loop counts were two and one respectively. We have no individual samples
+or forced-unroll measurements from that host.
+
+To reproduce the compiler revision on Linux x64, use the current runner
+from the repository root. Put the Linux Clang 23.1.8 `bin` directory
+first on PATH. Pick an available core. The Player fixtures are unchanged
+since `40ce812`.
+
+```sh
+work=$(mktemp -d)
+git archive 40ce812 | tar -xf - -C "$work"
+(cd "$work" && cargo build --release --locked)
+clang --version
+taskset -c 2 python3 -B benchmarks/player_unroll.py "$work/run" \
+    --scythe "$work/target/release/scythe" --long-player
+for variant in base blood u2 blood-u1; do
+    grep -B45 -m1 -E 'imul.*0x3e8' "$work/run/player-$variant.asm"
+done
+```
+
+The fixed-size mode checks short inputs, including odd frame counts, before
+timing ten runs per variant. Each group of four runs is followed by the
+reverse order. Every timed executable must print `83500000000000`, from
+100 million complete lives worth 835 points each, with zero health left.
+The `blood-u1` control uses a separate object cache and adds
+`-mllvm -unroll-count=1` to Blood’s Clang compilation steps. Check
+the disassembly after any toolchain change. The JSON `commit` and `dirty` fields describe the runner checkout.
+`sha256.scythe` identifies the external compiler.
+
+## Clang 19.1.7 baseline
+
+### Reproduce
 
 From the Scythe repository root on Linux x86-64, use Python 3.11+, GNU
 binutils, Clang 19.1.7 and Blood 0.0.28 on PATH. The optional extra targets
@@ -27,7 +65,7 @@ remark reports which loops unrolled. Blood uses `--release --opt 3` and
 binary hashes, input and answer pairs, order, and raw wall times in
 `results.json`. Use `--verify-only` to skip timed blocks.
 
-## Observed code
+### Observed code
 
 At revision `497d8ff`, generic Scythe ran one health update, one checked
 score addition, then `dec rax` and `jne` back to the loop head. Blood
@@ -39,7 +77,7 @@ with an odd-count exit and two overflow checks. A separate test placing
 binary as the global flag. Each update depends on the previous health,
 limiting how much work the CPU can do in parallel.
 
-## Measurements
+### Measurements
 
 The shared Xeon Platinum 8573C cloud host ran these on core 2. Values
 show the median in ms with the first and third quartiles in brackets.

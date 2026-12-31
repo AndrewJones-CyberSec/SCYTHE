@@ -130,8 +130,9 @@ scythe run examples/rpg.scy
 The compiler supports one source file at a time, checked signed integers,
 native `f32` and `float` (`f64`), booleans, literal strings, flat structs and
 explicit mutable arguments. There are no modules, arrays, package registry
-or general ownership checker. Linux x86-64 was tested directly. Windows x64
-executables were tested under Wine 10. A Windows host check remains open. Executables require the host C runtime. Invalid numeric
+or general ownership checker. Linux x86-64 was tested directly. The portable build
+passed [native Windows x64 example checks](docs/windows.md#what-was-tested).
+Executables require the host C runtime. Invalid numeric
 input and integer overflow stop the program. Floating-point arithmetic
 follows IEEE 754 and can produce infinity or NaN. Runtime testing is process
 isolation for failures, not a security sandbox. Use the
