@@ -1,0 +1,13 @@
+fn remaining(health: int, damage: int) -> int {
+    return health - damage
+}
+
+fn main() {
+    let health = 100
+    print(remaining(health, 25))
+}
+
+test "taking damage" {
+    assert remaining(100, 25) == 75
+    assert remaining(100, 40) == 60
+}

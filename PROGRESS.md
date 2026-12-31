@@ -1,42 +1,31 @@
 # Scythe development handoff
 
-**Stage** — Planning complete. Compiler implementation has not started.
-The owner requested a planning checkpoint before coding. Resume implementation
-when the owner gives the go-ahead.
+**Stage** — Native compiler running. The owner authorized implementation
+and verified pushes to `dev` only. Never merge into `main` without approval.
 
 ## Resume here
 
-1. Use the SCYTHE checkout on `dev`. Run `git status -sb` and
-   `git log -5 --oneline --decorate`. If a fresh checkout starts on `main`,
-   fetch `origin dev` and switch to `dev` before making changes.
-2. Read [the roadmap](ROADMAP.md) and [Blood findings](docs/blood.md).
-   The first deliverable is an editable program the owner can run, break
-   and repair. Compiler correctness and speed are both requirements.
-3. At implementation start, check `rustc --version`, `cargo --version`,
-   `clang --version` and `cc --version`. Install the missing Rust toolchain,
-   record the version and verify a native compile and link. Check LLVM
-   availability before choosing the backend.
-4. Write the first language rules and a Hello World integration test.
-   Implement the smallest complete path from a .scy file to a native
-   executable. Verify output, exit status and a failing input. Record the
-   actual commands here, then continue through the first milestone.
+1. Check `git status -sb` and `git log -5 --oneline --decorate`. On a fresh
+   checkout, fetch `origin dev` and switch to `dev`. Preserve local changes.
+2. On the original cloud instance run `. /workspace/.scythe-tools/env` to
+   activate Rust 1.85.1 and Clang 19.1.7. Otherwise see [README](README.md).
+3. Run `cargo test --locked`, then `cargo build --release --locked`. Use
+   `target/release/scythe run examples/player_health.scy`.
+4. Next implement the Reaper verification and preview flow, exercise
+   interactive examples, and finish the [release checks](ROADMAP.md).
+   Compare with Blood using matched inputs, not anecdotal speed claims.
 
-## Planning checkpoint
+## Native compiler checkpoint
 
-- Base commit was `76ab8c7` on `main`, containing only README.md.
-  Created `dev` for development. See [AGENTS.md](AGENTS.md) for branch policy.
-- Reviewed Blood source and documentation at `ff0495dc3c1fca622eb82e8f1429506337dc5e13`.
-  The findings are linked above. No Blood build or benchmark was run.
-- The initial cloud machine had GCC 14.2.0. Rust, Cargo and Clang were
-  absent from PATH. No compiler dependencies were installed for planning.
-- No Scythe source, test suite, executable, repair engine or performance
-  baseline exists yet. All examples in the roadmap are proposed behavior.
-- The owner supplied a white distressed SCYTHE wordmark on black in the
-  original conversation. The image is not tracked in this checkout.
-
-## Verification
-
-Documentation checks for this checkpoint cover Git whitespace, local Markdown
-links, and paths to source files in the pinned Blood checkout. No executable
-tests apply yet. Keep future entries explicit about what ran, what was reused
-from cache and what remains untested.
+- Rust front end, typed syntax tree, checked i64 arithmetic, direct LLVM
+  emission, embedded host runtime and CLI for check, build, run and test.
+  No package system or general-purpose ownership checker yet.
+- `cargo test --locked --offline` on the staged source passed 29 tests
+  (22 library, 5 LLVM integration and 2 CLI integration). No cached verdicts.
+- `cargo build --release --locked --offline` succeeded. Native smoke checks
+  printed Hello, World! and player health 75. The CLI integration test
+  changed damage to 40 and verified health 60. The player test passed in
+  human and JSON modes. A helper for protected test spans awaits Reaper.
+- [Blood source study](docs/blood.md) pinned at ff0495d. Official Blood
+  0.0.28 available locally for comparison. No performance conclusions yet.
+- The original white SCYTHE wordmark is not tracked in the checkout.

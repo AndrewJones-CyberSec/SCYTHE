@@ -1,0 +1,540 @@
+//! Native code generation from the checked tree, using LLVM's textual IR.
+//! Local slots are all allocated in the entry block. Even an unoptimized loop
+//! reuses a fixed stack frame, and LLVM can promote the slots to SSA registers.
+
+use crate::ast::*;
+use crate::diagnostic::Lines;
+use std::collections::HashMap;
+use std::fmt::{Arguments, Write};
+
+const PRELUDE: &str = r#"source_filename = "scythe"
+
+declare void @sc_print_int(i64)
+declare void @sc_print_bool(i64)
+declare void @sc_print_str(ptr)
+declare i64 @sc_read_int()
+declare i64 @sc_random(i64)
+declare i64 @llvm.smin.i64(i64, i64)
+declare i64 @llvm.smax.i64(i64, i64)
+declare i64 @sc_equal(ptr, ptr)
+declare void @sc_assert(i64, i64) cold
+declare void @sc_overflow(i64) cold noreturn
+declare i64 @sc_div(i64, i64, i64) cold
+declare i64 @sc_rem(i64, i64, i64) cold
+
+declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
+declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
+declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
+"#;
+
+fn ty(value: Type) -> &'static str {
+    match value {
+        Type::Int => "i64",
+        Type::Bool => "i1",
+        Type::Str => "ptr",
+        Type::Void => "void",
+    }
+}
+
+pub fn emit(program: &Program, source: &str, tests: bool) -> String {
+    let lines = Lines::new(source);
+    let mut literals = Literals::default();
+    let mut ir = String::from(PRELUDE);
+    for f in &program.functions {
+        let name = format!("sc_fn_{}", f.name.text);
+        Procedure::new(&lines, &mut literals).define(&mut ir, &name, &f.params, f.ret, &f.body);
+    }
+    if tests {
+        for (index, test) in program.tests.iter().enumerate() {
+            let name = format!("sc_case_{index}");
+            Procedure::new(&lines, &mut literals).define(
+                &mut ir,
+                &name,
+                &[],
+                Type::Void,
+                &test.body,
+            );
+        }
+        test_dispatch(&mut ir, program.tests.len());
+    } else {
+        ir.push_str("\ndefine i32 @main() {\n");
+        if program
+            .functions
+            .iter()
+            .any(|f| f.name.text == "main" && f.ret == Type::Int)
+        {
+            ir.push_str("  %result = call i64 @sc_fn_main()\n  %status = trunc i64 %result to i32\n  ret i32 %status\n");
+        } else {
+            ir.push_str("  call void @sc_fn_main()\n  ret i32 0\n");
+        }
+        ir.push_str("}\n");
+    }
+    ir.push_str(&literals.definitions);
+    ir
+}
+
+/// The driver runs one test per process, so a trap cannot hide later failures.
+fn test_dispatch(ir: &mut String, count: usize) {
+    ir.push_str("\ndeclare void @llvm.trap()\ndefine void @sc_test(i64 %index) {\n  switch i64 %index, label %invalid [\n");
+    for index in 0..count {
+        writeln!(ir, "    i64 {index}, label %case{index}").unwrap();
+    }
+    ir.push_str("  ]\ninvalid:\n  call void @llvm.trap()\n  unreachable\n");
+    for index in 0..count {
+        writeln!(
+            ir,
+            "case{index}:\n  call void @sc_case_{index}()\n  ret void"
+        )
+        .unwrap();
+    }
+    ir.push_str("}\n");
+}
+
+#[derive(Default)]
+struct Literals {
+    ids: HashMap<String, usize>,
+    definitions: String,
+}
+
+impl Literals {
+    /// Pool by value in source order. Only literal bytes, never syntax, come
+    /// from the string token. LLVM hex escapes encode UTF-8 one byte at a time.
+    fn intern(&mut self, text: &str) -> String {
+        if let Some(id) = self.ids.get(text) {
+            return format!("@str{id}");
+        }
+        let id = self.ids.len();
+        self.ids.insert(text.to_owned(), id);
+        let out = &mut self.definitions;
+        write!(
+            out,
+            "@str{id} = private unnamed_addr constant [{} x i8] c\"",
+            text.len() + 1
+        )
+        .unwrap();
+        for byte in text.bytes() {
+            match byte {
+                b' '..=b'~' if byte != b'"' && byte != b'\\' => out.push(byte as char),
+                _ => write!(out, "\\{byte:02X}").unwrap(),
+            }
+        }
+        out.push_str("\\00\"\n");
+        format!("@str{id}")
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Loop {
+    next: usize,
+    exit: usize,
+}
+
+/// Each procedure owns a separate register/label namespace. Track the current
+/// block because even a single expression may branch (overflow or &&/||).
+struct Procedure<'a> {
+    lines: &'a Lines,
+    strings: &'a mut Literals,
+    slots: String,
+    body: String,
+    serial: usize,
+    current: usize,
+    loops: Vec<Loop>,
+}
+
+impl<'a> Procedure<'a> {
+    fn new(lines: &'a Lines, strings: &'a mut Literals) -> Self {
+        Self {
+            lines,
+            strings,
+            slots: String::new(),
+            body: String::new(),
+            serial: 0,
+            current: 0,
+            loops: Vec::new(),
+        }
+    }
+
+    fn define(
+        mut self,
+        ir: &mut String,
+        name: &str,
+        params: &[(Name, Type)],
+        ret: Type,
+        body: &Block,
+    ) {
+        write!(ir, "\ndefine internal {} @{name}(", ty(ret)).unwrap();
+        for (index, (param, t)) in params.iter().enumerate() {
+            if index > 0 {
+                ir.push_str(", ");
+            }
+            write!(ir, "{} %arg{index}", ty(*t)).unwrap();
+            self.slot(param, *t);
+            self.store(param, *t, &format!("%arg{index}"));
+        }
+        ir.push_str(") {\nb0:\n");
+        if self.block(body) {
+            // The checker has proved that every non-void function returns.
+            self.body.push_str(if ret == Type::Void {
+                "  ret void\n"
+            } else {
+                "  unreachable\n"
+            });
+        }
+        ir.push_str(&self.slots);
+        ir.push_str(&self.body);
+        ir.push_str("}\n");
+    }
+
+    fn fresh(&mut self) -> usize {
+        self.serial += 1;
+        self.serial
+    }
+
+    fn value(&mut self, instruction: Arguments<'_>) -> String {
+        let reg = format!("%t{}", self.fresh());
+        writeln!(self.body, "  {reg} = {instruction}").unwrap();
+        reg
+    }
+
+    fn slot(&mut self, var: &Name, t: Type) {
+        writeln!(self.slots, "  %v{} = alloca {}", var.id, ty(t)).unwrap();
+    }
+
+    fn store(&mut self, var: &Name, t: Type, value: &str) {
+        writeln!(self.body, "  store {} {value}, ptr %v{}", ty(t), var.id).unwrap();
+    }
+
+    fn label(&mut self, id: usize) {
+        writeln!(self.body, "b{id}:").unwrap();
+        self.current = id;
+    }
+
+    fn jump(&mut self, destination: usize) {
+        writeln!(self.body, "  br label %b{destination}").unwrap();
+    }
+
+    fn branch(&mut self, condition: &str, yes: usize, no: usize) {
+        writeln!(
+            self.body,
+            "  br i1 {condition}, label %b{yes}, label %b{no}"
+        )
+        .unwrap();
+    }
+
+    /// Each of these runtime calls terminates on the inputs on its failure
+    /// edge. Keeping the call off the success path lets LLVM fold proven checks.
+    fn trap_if(&mut self, invalid: &str, failure: Arguments<'_>) {
+        let (fail, ok) = (self.fresh(), self.fresh());
+        self.branch(invalid, fail, ok);
+        self.label(fail);
+        writeln!(self.body, "  call {failure}\n  unreachable").unwrap();
+        self.label(ok);
+    }
+
+    /// False means all paths terminated, so the caller must not append a jump.
+    fn block(&mut self, body: &Block) -> bool {
+        for stmt in body {
+            match &stmt.kind {
+                StmtKind::Let(name, _, expr) | StmtKind::Assign(name, expr) => {
+                    let value = self.expr(expr);
+                    if matches!(stmt.kind, StmtKind::Let(..)) {
+                        self.slot(name, expr.ty);
+                    }
+                    self.store(name, expr.ty, &value);
+                }
+                StmtKind::Expr(expr) => {
+                    self.expr(expr);
+                }
+                StmtKind::Assert(expr) => {
+                    let value = self.expr(expr);
+                    let failed = self.value(format_args!("xor i1 {value}, true"));
+                    let line = self.lines.line(stmt.span.start);
+                    self.trap_if(&failed, format_args!("void @sc_assert(i64 0, i64 {line})"));
+                }
+                StmtKind::Return(expr) => {
+                    if let Some(e) = expr {
+                        let v = self.expr(e);
+                        writeln!(self.body, "  ret {} {v}", ty(e.ty)).unwrap();
+                    } else {
+                        self.body.push_str("  ret void\n");
+                    }
+                    return false;
+                }
+                StmtKind::Break | StmtKind::Continue => {
+                    let target = *self.loops.last().expect("checked loop control");
+                    self.jump(if matches!(stmt.kind, StmtKind::Break) {
+                        target.exit
+                    } else {
+                        target.next
+                    });
+                    return false;
+                }
+                StmtKind::If(condition, yes, no) => {
+                    let cond = self.expr(condition);
+                    let (then_block, else_block, merge) =
+                        (self.fresh(), self.fresh(), self.fresh());
+                    self.branch(&cond, then_block, else_block);
+                    self.label(then_block);
+                    let yes_falls_through = self.block(yes);
+                    if yes_falls_through {
+                        self.jump(merge);
+                    }
+                    self.label(else_block);
+                    let no_falls_through = self.block(no);
+                    if no_falls_through {
+                        self.jump(merge);
+                    }
+                    if !yes_falls_through && !no_falls_through {
+                        return false;
+                    }
+                    self.label(merge);
+                }
+                StmtKind::While(condition, body) => {
+                    let (next, enter, exit) = (self.fresh(), self.fresh(), self.fresh());
+                    self.jump(next);
+                    self.label(next);
+                    let cond = self.expr(condition);
+                    self.branch(&cond, enter, exit);
+                    self.label(enter);
+                    self.loop_body(body, Loop { next, exit });
+                    self.label(exit);
+                }
+                StmtKind::For {
+                    var,
+                    start,
+                    end,
+                    inclusive,
+                    body,
+                } => {
+                    self.range(var, start, end, *inclusive, body);
+                }
+            }
+        }
+        true
+    }
+
+    fn loop_body(&mut self, body: &Block, targets: Loop) {
+        self.loops.push(targets);
+        if self.block(body) {
+            self.jump(targets.next);
+        }
+        self.loops.pop();
+    }
+
+    fn range(&mut self, var: &Name, start: &Expr, end: &Expr, inclusive: bool, body: &Block) {
+        // Evaluate both endpoints exactly once, before the first iteration.
+        let first = self.expr(start);
+        let last = self.expr(end);
+        self.slot(var, Type::Int);
+        self.store(var, Type::Int, &first);
+        let (check, enter, next, exit) = (self.fresh(), self.fresh(), self.fresh(), self.fresh());
+        self.jump(check);
+        self.label(check);
+        let i = self.value(format_args!("load i64, ptr %v{}", var.id));
+        let cmp = if inclusive { "sle" } else { "slt" };
+        let within = self.value(format_args!("icmp {cmp} i64 {i}, {last}"));
+        self.branch(&within, enter, exit);
+        self.label(enter);
+        self.loop_body(body, Loop { next, exit });
+        self.label(next);
+        if inclusive {
+            // A continue on an inclusive MAX endpoint must also skip the add.
+            let done = self.value(format_args!("icmp eq i64 {i}, {last}"));
+            let step = self.fresh();
+            self.branch(&done, exit, step);
+            self.label(step);
+        }
+        let incremented = self.value(format_args!("add nsw i64 {i}, 1"));
+        self.store(var, Type::Int, &incremented);
+        self.jump(check);
+        self.label(exit);
+    }
+
+    fn expr(&mut self, e: &Expr) -> String {
+        match &e.kind {
+            ExprKind::Int(n) => n.to_string(),
+            ExprKind::Bool(b) => b.to_string(),
+            ExprKind::Str(s) => self.strings.intern(s),
+            ExprKind::Var(v) => self.value(format_args!("load {}, ptr %v{}", ty(e.ty), v.id)),
+            ExprKind::Call(name, args) => self.call(&name.text, args, e.ty),
+            ExprKind::Unary(op, arg) => {
+                let val = self.expr(arg);
+                match op {
+                    Unary::Not => self.value(format_args!("xor i1 {val}, true")),
+                    Unary::Neg => self.arithmetic("ssub", "0", &val, self.lines.line(e.span.start)),
+                }
+            }
+            ExprKind::Binary(lhs, op, rhs) => {
+                let a = self.expr(lhs);
+                if matches!(op, Binary::And | Binary::Or) {
+                    return self.short_circuit(&a, *op, rhs);
+                }
+                let b = self.expr(rhs);
+                self.binary(*op, lhs.ty, &a, &b, e.span)
+            }
+        }
+    }
+
+    fn short_circuit(&mut self, lhs: &str, op: Binary, rhs: &Expr) -> String {
+        let before = self.current;
+        let (right, merge) = (self.fresh(), self.fresh());
+        if op == Binary::And {
+            self.branch(lhs, right, merge);
+        } else {
+            self.branch(lhs, merge, right);
+        }
+        self.label(right);
+        let value = self.expr(rhs);
+        let after = self.current;
+        self.jump(merge);
+        self.label(merge);
+        self.value(format_args!(
+            "phi i1 [ {lhs}, %b{before} ], [ {value}, %b{after} ]"
+        ))
+    }
+
+    fn binary(&mut self, op: Binary, t: Type, lhs: &str, rhs: &str, span: Span) -> String {
+        use Binary::*;
+        let predicate = match op {
+            And | Or => unreachable!("short-circuit operands require branches"),
+            Add | Sub | Mul => {
+                let name = match op {
+                    Add => "sadd",
+                    Sub => "ssub",
+                    _ => "smul",
+                };
+                return self.arithmetic(name, lhs, rhs, self.lines.line(span.start));
+            }
+            Div | Rem => {
+                let name = if op == Div { "div" } else { "rem" };
+                return self.division(name, lhs, rhs, self.lines.line(span.start));
+            }
+            Eq | Ne if t == Type::Str => {
+                let equal = self.value(format_args!("call i64 @sc_equal(ptr {lhs}, ptr {rhs})"));
+                let pred = if op == Eq { "ne" } else { "eq" };
+                return self.value(format_args!("icmp {pred} i64 {equal}, 0"));
+            }
+            Eq => "eq",
+            Ne => "ne",
+            Lt => "slt",
+            Le => "sle",
+            Gt => "sgt",
+            Ge => "sge",
+        };
+        self.value(format_args!("icmp {predicate} {} {lhs}, {rhs}", ty(t)))
+    }
+
+    fn arithmetic(&mut self, name: &str, a: &str, b: &str, line: usize) -> String {
+        let pair = self.value(format_args!(
+            "call {{i64, i1}} @llvm.{name}.with.overflow.i64(i64 {a}, i64 {b})"
+        ));
+        let overflow = self.value(format_args!("extractvalue {{i64, i1}} {pair}, 1"));
+        self.trap_if(&overflow, format_args!("void @sc_overflow(i64 {line})"));
+        self.value(format_args!("extractvalue {{i64, i1}} {pair}, 0"))
+    }
+
+    fn division(&mut self, op: &str, a: &str, b: &str, line: usize) -> String {
+        // LLVM's signed division and remainder are both undefined for zero
+        // divisors and MIN / -1. Only take the native operation on valid inputs.
+        let zero = self.value(format_args!("icmp eq i64 {b}, 0"));
+        let neg_one = self.value(format_args!("icmp eq i64 {b}, -1"));
+        let min = self.value(format_args!("icmp eq i64 {a}, {}", i64::MIN));
+        let overflow = self.value(format_args!("and i1 {min}, {neg_one}"));
+        let invalid = self.value(format_args!("or i1 {zero}, {overflow}"));
+        self.trap_if(
+            &invalid,
+            format_args!("i64 @sc_{op}(i64 {a}, i64 {b}, i64 {line})"),
+        );
+        self.value(format_args!("s{op} i64 {a}, {b}"))
+    }
+
+    fn call(&mut self, name: &str, args: &[Expr], ret: Type) -> String {
+        // Materialize operands left-to-right, including calls with side effects.
+        let mut arguments = String::new();
+        for (index, arg) in args.iter().enumerate() {
+            let val = self.expr(arg);
+            if index > 0 {
+                arguments.push_str(", ");
+            }
+            if name == "print" && arg.ty == Type::Bool {
+                let wide = self.value(format_args!("zext i1 {val} to i64"));
+                write!(arguments, "i64 {wide}").unwrap();
+            } else {
+                write!(arguments, "{} {val}", ty(arg.ty)).unwrap();
+            }
+        }
+        let symbol = match name {
+            "print" => format!("sc_print_{}", args[0].ty),
+            "min" | "max" => format!("llvm.s{name}.i64"),
+            "random" | "read_int" => format!("sc_{name}"),
+            _ => format!("sc_fn_{name}"),
+        };
+        if ret == Type::Void {
+            writeln!(self.body, "  call void @{symbol}({arguments})").unwrap();
+            String::new()
+        } else {
+            self.value(format_args!("call {} @{symbol}({arguments})", ty(ret)))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn compile(source: &str, tests: bool) -> String {
+        let mut program = crate::parser::parse(source).unwrap();
+        crate::check::check(&mut program).unwrap();
+        emit(&program, source, tests)
+    }
+
+    #[test]
+    fn pools_utf8_strings_with_exact_byte_lengths_and_safe_escapes() {
+        let mut pool = Literals::default();
+        let string = "é\"\\\n";
+        assert_eq!(pool.intern(string), "@str0");
+        assert_eq!(pool.intern(""), "@str1");
+        assert_eq!(pool.intern(string), "@str0");
+        assert_eq!(
+            pool.definitions,
+            r#"@str0 = private unnamed_addr constant [6 x i8] c"\C3\A9\22\5C\0A\00"
+@str1 = private unnamed_addr constant [1 x i8] c"\00"
+"#
+        );
+    }
+
+    #[test]
+    fn inferred_and_explicit_locals_emit_identical_native_operations() {
+        let source = "fn main() { let score = read_int(); print(score + 42) }";
+        let inferred = compile(source, false);
+        let explicit = compile(&source.replace("score =", "score: int ="), false);
+        assert_eq!(inferred, explicit);
+        assert!(inferred.contains("call {i64, i1} @llvm.sadd.with.overflow.i64"));
+        assert!(inferred.contains("call void @sc_print_int(i64"));
+    }
+
+    #[test]
+    fn loop_local_slots_are_in_the_entry_block() {
+        let ir = compile(
+            "fn main() { for i in 0..read_int() { let x = i + 1; print(x) } }",
+            false,
+        );
+        let (entry, rest) = ir.split_once("  br ").unwrap();
+        assert_eq!(entry.matches("alloca i64").count(), 2);
+        assert!(!rest.contains("alloca"));
+        assert!(!ir.contains("malloc"));
+    }
+
+    #[test]
+    fn normal_build_omits_test_code_and_test_only_data() {
+        let source = r#"fn main() {} test "sample" { print("test-only") }"#;
+        let normal = compile(source, false);
+        let tests = compile(source, true);
+        assert!(normal.contains("define i32 @main()"));
+        assert!(!normal.contains("@sc_test"));
+        assert!(!normal.contains("test-only"));
+        assert!(!tests.contains("define i32 @main()"));
+        assert!(tests.contains("define void @sc_test(i64"));
+        assert!(tests.contains("test-only"));
+    }
+}

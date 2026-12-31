@@ -1,0 +1,236 @@
+use scythe::{
+    analyze, check,
+    diagnostic::{visible, Diagnostic},
+    native::{self, Binary},
+};
+use serde_json::{json, Value};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Stdio},
+};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const HELP: &str = "Scythe — native compiler and test runner
+
+  scythe check FILE.scy                  Check names and types without linking
+  scythe build FILE.scy [-o PATH]        Write a native program (default build/NAME)
+  scythe run FILE.scy                    Compile and run the program
+  scythe test FILE.scy                   Run named tests in separate processes
+  scythe version                         Show the compiler version
+
+Options
+  --release     Optimize build, run or test with LLVM -O3
+  --json        Return machine-readable results, including errors
+  --help        Show this guide";
+
+#[derive(Default)]
+struct Cli {
+    command: String,
+    file: String,
+    output: Option<PathBuf>,
+    release: bool,
+    json: bool,
+}
+
+fn main() -> ExitCode {
+    let mut args = Vec::new();
+    for arg in env::args_os().skip(1) {
+        let Ok(value) = arg.into_string() else {
+            eprintln!("error: command arguments must be valid UTF-8");
+            return ExitCode::from(2);
+        };
+        args.push(value);
+    }
+    let json_mode = args.iter().any(|s| s == "--json");
+    let mut cli = Cli {
+        json: json_mode,
+        ..Default::default()
+    };
+    let code = match cli.parse(args) {
+        Err(message) => cli.error(&message, 2),
+        Ok(()) => match cli.execute() {
+            Ok(code) => code,
+            Err(e) => cli.error(&e.to_string(), 1),
+        },
+    };
+    ExitCode::from(code as u8)
+}
+
+impl Cli {
+    fn parse(&mut self, args: Vec<String>) -> Result<(), String> {
+        let mut args = args.into_iter();
+        let mut flags = true;
+        while let Some(arg) = args.next() {
+            if flags && arg.starts_with('-') {
+                match arg.as_str() {
+                    "--" => flags = false,
+                    "-h" | "--help" => {
+                        self.command = "help".into();
+                        return Ok(());
+                    }
+                    "-V" | "--version" if self.command.is_empty() => {
+                        self.command = "version".into()
+                    }
+                    "--json" => {}
+                    "--release" => self.release = true,
+                    "-o" if self.output.is_none() => {
+                        let path = args.next().ok_or("provide an output path after -o")?;
+                        if path.starts_with('-') {
+                            return Err("provide an output path after -o".into());
+                        }
+                        self.output = Some(path.into())
+                    }
+                    _ => return Err(format!("unknown option '{arg}'. Try scythe --help.")),
+                }
+            } else if self.command.is_empty() {
+                self.command = arg;
+            } else if self.file.is_empty() {
+                self.file = arg;
+            } else {
+                return Err(format!("unexpected argument '{arg}'"));
+            }
+        }
+        if self.command.is_empty() {
+            self.command = "help".into();
+        }
+        if self.output.is_some() && self.command != "build" {
+            return Err("-o is only available for scythe build".into());
+        }
+        if self.release && !matches!(self.command.as_str(), "build" | "run" | "test") {
+            return Err("--release requires build, run or test".into());
+        }
+        match self.command.as_str() {
+            "help" | "version" if !self.file.is_empty() => Err("unexpected file argument".into()),
+            "help" | "version" => Ok(()),
+            "run" | "build" | "check" | "test" => {
+                if !self.file.ends_with(".scy") {
+                    return Err(format!("usage: scythe {} FILE.scy", self.command));
+                }
+                Ok(())
+            }
+            _ => Err(format!(
+                "unknown command '{}'. Try scythe --help.",
+                self.command
+            )),
+        }
+    }
+
+    fn report(&self, mut fields: Value, status: i32) {
+        fields["command"] = json!(self.command);
+        fields["ok"] = json!(status == 0);
+        println!("{fields}");
+    }
+
+    fn error(&self, message: &str, status: i32) -> i32 {
+        if self.json {
+            self.report(json!({"error":message}), status);
+        } else {
+            eprintln!("error: {}", visible(message));
+        }
+        status
+    }
+
+    fn diagnose(&self, diag: Diagnostic, source: &str) -> i32 {
+        if self.json {
+            self.report(json!({"diagnostics":[diag.json(&self.file,source)]}), 1);
+        } else {
+            eprint!("{}", diag.render(&self.file, source));
+        }
+        1
+    }
+
+    fn execute(&self) -> io::Result<i32> {
+        match self.command.as_str() {
+            "help" => {
+                if self.json {
+                    self.report(json!({"help":HELP}), 0)
+                } else {
+                    println!("{HELP}")
+                }
+                return Ok(0);
+            }
+            "version" => {
+                if self.json {
+                    self.report(json!({"version":VERSION}), 0)
+                } else {
+                    println!("ScytheC {VERSION}")
+                }
+                return Ok(0);
+            }
+            _ => {}
+        }
+        let file = Path::new(&self.file);
+        let source = fs::read_to_string(file)
+            .map_err(|e| io::Error::new(e.kind(), format!("cannot read {} ({e})", self.file)))?;
+        let program = match analyze(&source) {
+            Ok(p) => p,
+            Err(diag) => return Ok(self.diagnose(diag, &source)),
+        };
+        if matches!(self.command.as_str(), "run" | "build") {
+            if let Err(diag) = check::require_main(&program) {
+                return Ok(self.diagnose(diag, &source));
+            }
+        }
+        match self.command.as_str() {
+            "check" => {
+                if self.json {
+                    self.report(json!({"diagnostics":[]}), 0)
+                } else {
+                    println!("Checked {}", visible(&self.file));
+                }
+                Ok(0)
+            }
+            "build" => {
+                let target = if let Some(output) = &self.output {
+                    output.clone()
+                } else {
+                    fs::create_dir_all("build")?;
+                    Path::new("build").join(file.file_stem().unwrap())
+                };
+                Binary::compile(&program, &source, false, self.release)?.install(&target, file)?;
+                if self.json {
+                    self.report(json!({"output":target}), 0)
+                } else {
+                    println!("Built {}", visible(&target.to_string_lossy()));
+                }
+                Ok(0)
+            }
+            "run" => {
+                let app = Binary::compile(&program, &source, false, self.release)?;
+                let mut command = Command::new(&app.path);
+                if self.json {
+                    let output = command.stdin(Stdio::inherit()).output()?;
+                    let code = native::status_code(output.status);
+                    self.report(
+                        json!({"status":code,"stdout":String::from_utf8_lossy(&output.stdout),
+                        "stderr":String::from_utf8_lossy(&output.stderr)}),
+                        code,
+                    );
+                    Ok(code)
+                } else {
+                    Ok(native::status_code(command.status()?))
+                }
+            }
+            "test" => {
+                let report = native::tests(&program, &source, self.release)?;
+                let code = if report.cases.is_empty() {
+                    2
+                } else if report.ok() {
+                    0
+                } else {
+                    1
+                };
+                if self.json {
+                    self.report(report.json(), code);
+                } else if code == 2 {
+                    eprintln!("No tests found. Add a test block to this file.");
+                } else {
+                    print!("{}", report.render());
+                }
+                Ok(code)
+            }
+            _ => unreachable!(),
+        }
+    }
+}
