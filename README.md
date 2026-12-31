@@ -65,3 +65,30 @@ Checks and queries require no linker. Tests reuse unchanged, deterministic
 passes. Use `--clean` for a fresh run and `--json` for executed and cached
 counts. The [benchmark harness](benchmarks/README.md) compares the same
 workloads with Blood. See [the findings](docs/blood.md).
+
+## Programs to try
+
+| File in [examples](examples) | Try it |
+| --- | --- |
+| [hello.scy](examples/hello.scy) | Change the greeting and run it again |
+| [player_health.scy](examples/player_health.scy) | Change damage, then run the two assertions |
+| [calculator.scy](examples/calculator.scy) | Enter 21, then 3, then 2 to multiply |
+| [fibonacci.scy](examples/fibonacci.scy) | Print the first twelve terms |
+| [primes.scy](examples/primes.scy) | Find all primes up to 100 |
+| [guessing_game.scy](examples/guessing_game.scy) | Guess a secret number between 1 and 20 |
+| [rpg.scy](examples/rpg.scy) | Choose your route to the lighthouse in *The Tide Bell* |
+
+```sh
+scythe run examples/guessing_game.scy
+scythe run examples/rpg.scy
+```
+
+### Current limits
+
+The compiler supports one source file at a time, checked signed integers,
+booleans and immutable literal strings. There are no modules, arrays, floating
+point values, package registry or general ownership checker. Only Linux x86-64
+has been verified. Executables require the host C runtime. Invalid numeric
+input and arithmetic overflow stop the program. Runtime testing is process
+isolation for failures, not a security sandbox. Use the
+[Scythe skill](skills/scythe/SKILL.md) when working with an agent.

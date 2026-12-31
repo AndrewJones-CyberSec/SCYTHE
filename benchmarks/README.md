@@ -74,3 +74,17 @@ store and checks ownership. Their CLI times include those differences.
 These small fixtures cannot establish large-project incremental performance
 or a general language ranking. Look at run-to-run variation and repeat close
 results before interpreting a difference.
+
+## Generated behavior checks
+
+```sh
+python3 benchmarks/differential.py --seed 2027
+python3 benchmarks/differential.py --seed 2027 --emit scythe
+```
+
+The differential runner generates shared function bodies and independent
+expected results. Both compilers check the sources, build in development and
+release modes and evaluate the expressions on thirteen inputs. A mismatch
+reports the expression, runtime input, expected result and actual output.
+Use `--emit blood` or `--emit scythe` to reproduce the source. The seeds
+used in the first review were 2027, 0, 8234 and 10107.

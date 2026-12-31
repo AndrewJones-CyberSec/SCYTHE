@@ -1,0 +1,81 @@
+// The Tide Bell. A small adventure with three endings.
+// Keep some daylight in reserve to ring the bell before the fog closes in.
+
+fn choose(first: str, second: str) -> int {
+    print(first)
+    print(second)
+    let choice = read_int()
+    while choice != 1 && choice != 2 {
+        print("Enter 1 or 2.")
+        choice = read_int()
+    }
+    return choice
+}
+
+fn passage_cost(tunnel: bool, crystal: bool, fox: bool) -> int {
+    if tunnel {
+        if crystal { return 1 }
+        return 4
+    }
+    if fox { return 1 }
+    return 3
+}
+
+fn ending(light: int, crystal: bool, fox: bool) -> str {
+    if light <= 0 { return "FOGBOUND" }
+    if crystal && fox { return "KEEPER OF THE TIDE" }
+    return "SAFE HARBOUR"
+}
+
+fn main() {
+    let light = 6
+    print("~  THE TIDE BELL  ~")
+    print("Six hours to sunset. Your village needs the lighthouse bell.")
+    print("The shore path splits at a cave full of blue crystals.")
+    let crystal = choose("1. Search for a glowing crystal (2 hours)", "2. Follow the shore (1 hour)") == 1
+    if crystal {
+        light -= 2
+        print("The crystal lights up even the darkest tunnels.")
+    } else {
+        light -= 1
+    }
+
+    print("A silver fox sits beside the cliff trail. Its paw is caught in a net.")
+    let fox = choose("1. Untangle the fox (2 hours)", "2. Keep moving (1 hour)") == 1
+    if fox {
+        light -= 2
+        print("The fox knows a shortcut across the cliffs.")
+    } else {
+        light -= 1
+    }
+
+    print("Hours left")
+    print(light)
+    print("The lighthouse is just across the headland.")
+    let tunnel = choose("1. Take the dark tunnel", "2. Climb the cliffs") == 1
+    light -= passage_cost(tunnel, crystal, fox)
+
+    let title = ending(light, crystal, fox)
+    if light <= 0 {
+        print("The fog arrives first. Try another route tomorrow.")
+    } else {
+        print("The bell rings. One by one the fishing boats come home.")
+        if crystal && fox {
+            print("The fox curls up by your feet as the crystal rekindles the beacon.")
+        }
+    }
+    print(title)
+}
+
+test "a helpful companion or a crystal saves time" {
+    assert passage_cost(true, true, false) == 1
+    assert passage_cost(true, false, true) == 4
+    assert passage_cost(false, false, true) == 1
+    assert passage_cost(false, true, false) == 3
+}
+
+test "the last hour matters" {
+    assert ending(0, true, true) == "FOGBOUND"
+    assert ending(1, false, true) == "SAFE HARBOUR"
+    assert ending(1, true, true) == "KEEPER OF THE TIDE"
+}

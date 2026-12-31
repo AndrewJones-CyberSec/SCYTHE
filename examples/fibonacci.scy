@@ -1,0 +1,30 @@
+// The first twelve Fibonacci numbers, starting at index zero.
+fn fibonacci(n: int) -> int {
+    assert n >= 0 && n <= 92
+    if n == 0 { return 0 }
+    let previous = 0
+    let current = 1
+    for step in 1..n {
+        let next = previous + current
+        previous = current
+        current = next
+    }
+    return current
+}
+
+fn main() {
+    for i in 0..12 {
+        print(fibonacci(i))
+    }
+}
+
+test "first values" {
+    assert fibonacci(0) == 0
+    assert fibonacci(1) == 1
+    assert fibonacci(2) == 1
+    assert fibonacci(10) == 55
+}
+
+test "largest result that fits in int" {
+    assert fibonacci(92) == 7540113804746346429
+}

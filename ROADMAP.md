@@ -71,7 +71,7 @@ edit, compile, run and repair cycle over adding commands.
 - [x] Run built-in `test` blocks with `assert`. Check successes, failures and
       empty selection separately. Add compiler unit and end-to-end tests.
 - [x] Demonstrate three deterministic Reaper corrections and refusal cases.
-- [ ] Build and run Hello World, calculator, Fibonacci, primes, a guessing
+- [x] Build and run Hello World, calculator, Fibonacci, primes, a guessing
       game and a text RPG. Add input and any required language features for
       interactive examples. Include broken examples with expected diagnostics.
 - [ ] Document installation, examples, limitations, measurements and actual

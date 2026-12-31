@@ -11,8 +11,21 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
    activate Rust 1.85.1 and Clang 19.1.7. Otherwise see [README](README.md).
 3. Run `cargo test --locked`, then `cargo build --release --locked`. Use
    `target/release/scythe run examples/player_health.scy`.
-4. Next add the interactive examples, time the matched workloads against
-   Blood and finish the remaining [release checks](ROADMAP.md).
+4. Next time the matched workloads against Blood and finish the remaining
+   [release checks](ROADMAP.md). Preserve an editable working demo.
+
+## Playable examples
+
+- `cargo test --locked --offline` passed 64 tests. The example integration
+  suite checks all eight Tide Bell paths, the guessing game's two exits,
+  arithmetic menus and known Fibonacci and prime sequences. All seven
+  example programs built with `scythe build FILE --release`. The six with
+  tests passed all nine named tests using `scythe test FILE --clean`.
+- [Agent instructions](skills/scythe/SKILL.md) and beginner examples are
+  available. Use `scythe run examples/rpg.scy` for a playable demonstration.
+- The first generated comparison used seeds 2027, 0, 8234 and 10107.
+  The Reaper checkpoint and Blood each matched 21,229 answers per build
+  mode, counting repeated boundary cases across seeds.
 
 ## Incremental tests and navigation
 

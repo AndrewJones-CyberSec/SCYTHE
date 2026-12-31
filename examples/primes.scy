@@ -1,0 +1,30 @@
+fn is_prime(n: int) -> bool {
+    if n < 2 { return false }
+    if n % 2 == 0 { return n == 2 }
+
+    // Dividing keeps the bound in range even for a very large n.
+    let divisor = 3
+    while divisor <= n / divisor {
+        if n % divisor == 0 { return false }
+        divisor += 2
+    }
+    return true
+}
+
+fn main() {
+    for n in 2..=100 {
+        if is_prime(n) { print(n) }
+    }
+}
+
+test "numbers below two" {
+    assert !is_prime(-5)
+    assert !is_prime(0)
+    assert !is_prime(1)
+}
+
+test "odd squares and primes" {
+    assert is_prime(2) && is_prime(97)
+    assert !is_prime(9) && !is_prime(49)
+    assert !is_prime(100)
+}

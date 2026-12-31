@@ -1,0 +1,37 @@
+// random(20) gives 0 to 19. Add one to get 1 to 20.
+fn hint(guess: int, answer: int) -> str {
+    if guess < answer { return "Higher!" }
+    if guess > answer { return "Lower!" }
+    return "You found it!"
+}
+
+fn main() {
+    let answer = random(20) + 1
+    let attempts = 0
+    print("Guess a number from 1 to 20. Enter 0 to give up.")
+    while true {
+        let guess = read_int()
+        if guess == 0 {
+            print("The number was")
+            print(answer)
+            break
+        }
+        if guess < 1 || guess > 20 {
+            print("Try a number between 1 and 20.")
+            continue
+        }
+        attempts += 1
+        print(hint(guess, answer))
+        if guess == answer {
+            print("Attempts")
+            print(attempts)
+            break
+        }
+    }
+}
+
+test "hints point toward the answer" {
+    assert hint(1, 10) == "Higher!"
+    assert hint(20, 10) == "Lower!"
+    assert hint(10, 10) == "You found it!"
+}
