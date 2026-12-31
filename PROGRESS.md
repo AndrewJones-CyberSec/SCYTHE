@@ -14,9 +14,35 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
 4. Continue in [roadmap order](ROADMAP.md).
    The first 0.0.2 tools are in place. For 0.0.3, read the nested structs
    and arrays section of [guidance](docs/guidance.md#nested-structs-and-arrays).
-   Start with a test for reading a nested field and one rejecting a recursive
-   value layout. Plan single evaluation of assignment targets before adding
+   Turn the [proposed tests](docs/guidance.md#first-acceptance-test-for-003)
+   into compiler regression cases for reading a nested field and rejecting a
+   recursive value layout. Plan single evaluation of assignment targets before adding
    writes. Record string and ownership decisions before growable types.
+
+## Latest verification at `8f22ca7`
+
+- Built and extracted both x64 archives in paths with spaces. Linux and
+  Windows under Wine each built all 11 examples with `scythe build FILE`
+  and `--release`, passed all 18 example tests with `test FILE --clean`
+  in each mode, applied all five repairs to disposable copies with
+  `repair FILE --apply` and reached KEEPER OF THE TIDE with `1 1 1`.
+  Checked `explain E0302`, `fmt examples/jump.scy --check` and
+  `lint examples/jump.scy` from the extracted tools. The updated portable
+  Windows preview still needs a native run.
+- With `SCYTHE_CLANG=/workspace/scratch/recheck/llvm/bin/clang` (23.1.8),
+  compiled each of the 11 examples and five timed fixtures with `build
+  FILE --release -o PATH` using both `6ce67f6` and `8f22ca7`. All 16 pairs
+  matched byte for byte with `cmp`. The new CLI tools did not change those
+  release binaries.
+- Both Clang 19.1.7 and 23.1.8 passed `benchmarks/compare.py --verify-only`.
+  With `--clang /workspace/scratch/recheck/llvm/bin/clang`, ran
+  `python3 -B benchmarks/float_oracle.py --seed 15123` (46,224 outputs
+  per mode) and `python3 -B benchmarks/differential.py --seed 2027` (5,265
+  outputs per compiler and mode). All matched.
+- For 0.0.3, confirmed the nested example and the recursive layout still
+  give E0212. Checked the copy, move and recursive layout cases against
+  Blood. The [design notes](docs/guidance.md#nested-structs-and-arrays)
+  record the results. No new language semantics are enabled.
 
 ## 0.0.2 tool checks
 
@@ -33,8 +59,9 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
 - `cargo fmt --all -- --check` and `cargo clippy --all-targets --locked
   --offline -- -D warnings` passed. `cargo test --locked --offline` and
   `cargo test --locked --offline --release` each passed 114 Linux tests.
-  The earlier explanation and repair checkpoint passed 108 Windows GNU
-  release tests under Wine. Keep those separate from the owner's report.
+  The [Windows cross-build commands](docs/windows.md#reproduce-from-the-original-cloud-host)
+  passed 113 release tests under Wine 10. The Unix symlink test is
+  platform-specific. Clippy passed with warnings denied for both targets.
 - `python3 -B benchmarks/compare.py --verify-only --clang /workspace/scratch/recheck/llvm/bin/clang`
   with Clang 23.1.8 passed the paired checks below and both linters found
   only `unused_bonus` in the modified copy of Player.
@@ -73,8 +100,9 @@ the separate source build and Wine checks.
   both back edges before interpreting the measurements.
 - Ten trials per build at 1.5 billion frames on core 2 with Clang 23.1.8
   gave medians of 3598.79 ms for Scythe and 3139.92 ms for Blood. Two
-  updates helped both here. Keep the defaults and repeat the four-way
-  comparison on a quiet Ryzen before attributing the entire gap to unrolling.
+  updates gave lower medians for both here, with substantial spread. Keep
+  the defaults and repeat the four-way comparison on a quiet Ryzen before
+  attributing the entire gap to unrolling.
   See the [raw controls](benchmarks/player_23_controls.json). This instance
   has the upstream driver in `/workspace/scratch/recheck/llvm/bin`.
 

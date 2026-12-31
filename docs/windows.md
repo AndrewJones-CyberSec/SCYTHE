@@ -16,6 +16,13 @@ The owner did not run the Rust test suite on native Windows. The separate
 cross-build check ran 104 Rust release tests under Wine 10 on Linux.
 The native source-build instructions below still need independent verification.
 
+For the later `8f22ca7` build, the Windows GNU release suite passed 113
+tests under Wine 10. The Unix-only symlink test accounts for the extra
+test in the Linux suite. Under Wine the updated portable kit built 11
+examples and passed 18 example tests in each mode, applied all five
+repairs and reached KEEPER OF THE TIDE. The fifth repair corrects a
+variable read. Native Windows results above apply to `6ce67f6`.
+
 ## Start with a portable build
 
 Extract the whole folder to a short, writable path, such as C:\Scythe. Keep

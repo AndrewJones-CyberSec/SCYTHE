@@ -86,6 +86,60 @@ classify NaNs without relying on a payload.
 
 ## Nested structs and arrays
 
+### First acceptance test for 0.0.3
+
+The following is a proposed test. At `8f22ca7` the first nested field
+still triggers E0212. Start by checking the read with `remaining`, then
+the compound write through `hit`. Keep coverage for the original value
+after the update.
+
+```scythe
+struct Scene {
+    player: Player
+}
+
+struct Player {
+    health: int
+}
+
+fn remaining(scene: Scene) -> int {
+    return scene.player.health
+}
+
+fn hit(mut scene: Scene) {
+    scene.player.health -= 7
+}
+
+test "copies keep independent health" {
+    let start = Scene { player: Player { health: 100 } }
+    let current = start
+    hit(mut current)
+    assert remaining(current) == 93
+    assert remaining(start) == 100
+}
+```
+
+I checked the equivalent Blood 0.0.28 program. Use the `twins` package
+from [the paired checks](../benchmarks/README.md), `namespace twins`,
+`priv` on structs and functions, `i64` for `int` and an empty
+`pub fn main() {}`. Blood rejects the later use of `start` after
+`let current = start` moves it. With `let current = start.clone()`,
+both `blood test` and `blood test --release --engine native` passed.
+For Scythe, preserve the independent value behavior of existing flat
+structs. Measure the cost separately from the semantics.
+
+For the second test, keep just the two struct declarations, replace
+`health: int` with `scene: Scene` and add `fn main() {}`. Blood rejects
+the cycle because it would require an infinitely large value.
+Scythe currently rejects both programs at the first nested field.
+Once valid nesting works, detect cycles in `Types::new` before LLVM
+emission. Check forward references, self-cycles, indirect cycles and
+diamonds with a shared leaf. A long acyclic chain should not exhaust
+the checker stack. Compute sizes with checked arithmetic since repeated
+pairs of the previous type can double the layout at each level.
+
+### Evaluation and borrowing
+
 **Plan for nested targets.** `SetField` holds one variable and one field.
 `game.player.health = 5` and `scores[i] = 5` both need a path. Consider sharing
 a typed target representation across reads, writes and `mut` arguments once
