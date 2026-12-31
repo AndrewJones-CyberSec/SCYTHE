@@ -14,6 +14,47 @@ for Blood and 1,459 ms for Scythe. Scythe took 24.7% longer. The observed
 loop counts were two and one respectively. We have no individual samples
 or forced-unroll measurements from that host.
 
+### Cloud measurements
+
+I rebuilt Scythe from `40ce812` with Rust 1.85.1. The following runs used
+Debian 13, core 2 of a shared Xeon Platinum 8573C, the upstream Linux x64
+Clang 23.1.8 release and Blood 0.0.28 with `BLOOD_CPU=generic`. Each cell
+shows median milliseconds and the first and third quartiles over ten runs
+at 1.5 billion frames. The Ryzen observations above are a separate dataset.
+
+| Build | Updates per pass | [Initial run](player_23_pilot.json) | [Run with both controls](player_23_controls.json) |
+| --- | ---: | ---: | ---: |
+| Scythe default | 1 | 3042.53 [3031.77–3241.13] | 3598.79 [3037.37–4781.47] |
+| Scythe forced 2× | 2 | 2948.58 [2763.64–3018.34] | 3352.75 [2936.96–4050.64] |
+| Blood generic | 2 | 2719.06 [2664.25–2792.91] | 3139.92 [2853.52–3484.85] |
+| Blood forced 1× | 1 | — | 3353.02 [3202.59–4464.20] |
+
+The pilot ran while the script was under development. The clean run
+at `e67f971` added the Blood control. Hashes for the other three binaries
+matched across runs. In the four-way run, forcing two updates reduced
+Scythe's median by 6.8% and won 7/10 pairs. Forcing one increased Blood's
+median by 6.8% and lost 9/10 pairs. Blood still beat forced Scythe in
+9/10 pairs. The evidence supports a contribution from unrolling. It
+cannot isolate the cause of the Ryzen gap. The flag also changes branches,
+register use and code layout. Timing variation was large on this shared
+host. Keep the compiler defaults pending broader measurements.
+
+### Assembly checks
+
+- Scythe decrements `rax` by one at `11d8` and branches to `11b0`.
+  Forced Scythe checks for one remaining frame between the two updates
+  and subtracts two at `1204`.
+- Blood subtracts two from `rcx` at `ccd7`, branches back to `cc80`
+  and handles an odd frame afterward. Its one-update control decrements
+  `rdx` at `be00`. Each score addition retains its overflow branch.
+- Rebuilding the same pair with Clang 19.1.7 yielded a decrement of one
+  in both. Rechecking the `6ce67f6` Scythe binary with Clang 23.1.8
+  again gave one. In the untimed `--extra-targets` check, Blood's
+  x86-64-v3 and native main loops subtracted four, with a one-at-a-time
+  tail. A tail alone can give a misleading count.
+
+### Reproduce the long run
+
 To reproduce the compiler revision on Linux x64, use the current runner
 from the repository root. Put the Linux Clang 23.1.8 `bin` directory
 first on PATH. Pick an available core. The Player fixtures are unchanged

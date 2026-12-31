@@ -1,0 +1,214 @@
+{
+  "commit": "bdbf511ce8eaf115bd3d4c26ef35f06f82a7825c",
+  "dirty": true,
+  "system": {
+    "os": "Linux",
+    "arch": "x86_64",
+    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C"
+  },
+  "versions": {
+    "scythe": "ScytheC 0.0.1-dev",
+    "clang": "clang version 23.1.8 (https://github.com/llvm/llvm-project 8bd1f7f0e77138b8a5a310dd1d74e74510aa32a3)",
+    "blood": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)"
+  },
+  "sha256": {
+    "scythe": "a4429fc416b04d272d727ec7a19375df7d7da323f969df3022b5281b5a4a396a",
+    "clang": "f8579e36f07985fd2ed94edf43fde060b4b3a6a1bd4b20a74d9dc045be0d5fbe",
+    "blood": "988ce52183d0709b86602a9cc49d8a83282b25a636c196c384806868568cba10",
+    "primes.blood": "070b422c91420897ec52b0894a196559935e4557aba88c67c2e4243733a2cd60",
+    "game.blood": "3626c1a8d35cf99fa179b1d0dea377994dfb71a796dd0bdb056022fd9ebb47c8",
+    "neuron.scy": "7b49962cfe8bccf0c8ac9d6c57abbeb12f7fdfc1684798f0c1c9bc2c8721e55f",
+    "physics.scy": "8282f640fc8ebec80b07255469e77bcf5be5a1c24b67304c80cb749b77dc504c",
+    "player.scy": "630221af71aa5c6bdefdf3d520c00cd1a41da659ca840def7e03a0668bdc248f",
+    "parity.scy": "25c4d17e1268e6e919e8712281886282604d7a5797485acdfbfd5351f466f682",
+    "game.scy": "f6e67c38bb0fec1d93034075c95de5664c4013d5fed22de7ad3986aa7188950d",
+    "parity.blood": "46bfa81c85ceb696e597eeba8c996e2878a48799e765af1009c495952af85580",
+    "primes.scy": "d4408b39ad3719bde76ad293064fb9700ed90d1a8d379a2e362bb904b8a55bb9",
+    "player.blood": "da5b9042fe6f45907debaab8bd7f504ed89ee4426da6615e50ddfe1698bdaa4c",
+    "physics.blood": "8a08b598f66c9af20395d4c54d6c66045c4e51bd4d187cf103fd3185b5be54ca",
+    "neuron.blood": "2e7dc5e5656c76e627b663c094252ada49bb9edb56ad853900a9312faaf7f615"
+  },
+  "cpu_affinity": [
+    2
+  ],
+  "player": {
+    "sha256": {
+      "base": "915b5bf941ad0ed94ccb82b688493d519688a67ca6111af4dc30fd81a7b0e685",
+      "blood": "f170b88855e49f4be3d2177e21bc9ad70e1f3ff5d714a64881635c0e7be5de94",
+      "u2": "f33a5822c4fc7f9976c1c17126bf5b8301629101317c986f7e3fa47ea49042e7"
+    },
+    "probes": [
+      [
+        0,
+        100
+      ],
+      [
+        1,
+        7093
+      ],
+      [
+        14,
+        735002
+      ],
+      [
+        15,
+        835000
+      ],
+      [
+        16,
+        842093
+      ],
+      [
+        50000000,
+        2783333160065
+      ]
+    ],
+    "median_ms": {
+      "base": 3042.5342149999997,
+      "blood": 2719.0627105,
+      "u2": 2948.5776105
+    },
+    "samples": [
+      {
+        "input": 1500000000,
+        "expected": 83500000000000,
+        "order": [
+          "base",
+          "blood",
+          "u2"
+        ],
+        "ms": {
+          "base": 3185.075346,
+          "blood": 3075.493546,
+          "u2": 3143.961437
+        }
+      },
+      {
+        "input": 1500000000,
+        "expected": 83500000000000,
+        "order": [
+          "u2",
+          "blood",
+          "base"
+        ],
+        "ms": {
+          "u2": 2939.248099,
+          "blood": 2939.693202,
+          "base": 3033.540665
+        }
+      },
+      {
+        "input": 1500000000,
+        "expected": 83500000000000,
+        "order": [
+          "blood",
+          "u2",
+          "base"
+        ],
+        "ms": {
+          "blood": 2651.258913,
+          "u2": 2957.907122,
+          "base": 3680.809637
+        }
+      },
+      {
+        "input": 1500000000,
+        "expected": 83500000000000,
+        "order": [
+          "base",
+          "u2",
+          "blood"
+        ],
+        "ms": {
+          "base": 3409.277639,
+          "u2": 2976.460005,
+          "blood": 2684.584893
+        }
+      },
+      {
+        "input": 1500000000,
+        "expected": 83500000000000,
+        "order": [
+          "u2",
+          "base",
+          "blood"
+        ],
+        "ms": {
+          "u2": 3355.163038,
+          "base": 3042.909357,
+          "blood": 2660.330295
+        }
+      },
+      {
+        "input": 1500000000,
+        "expected": 83500000000000,
+        "order": [
+          "blood",
+          "base",
+          "u2"
+        ],
+        "ms": {
+          "blood": 2743.985447,
+          "base": 3039.415173,
+          "u2": 2975.696409
+        }
+      },
+      {
+        "input": 1500000000,
+        "expected": 83500000000000,
+        "order": [
+          "base",
+          "blood",
+          "u2"
+        ],
+        "ms": {
+          "base": 3026.43944,
+          "blood": 2710.961219,
+          "u2": 2760.207524
+        }
+      },
+      {
+        "input": 1500000000,
+        "expected": 83500000000000,
+        "order": [
+          "u2",
+          "blood",
+          "base"
+        ],
+        "ms": {
+          "u2": 2863.952393,
+          "blood": 2665.552364,
+          "base": 2934.269561
+        }
+      },
+      {
+        "input": 1500000000,
+        "expected": 83500000000000,
+        "order": [
+          "blood",
+          "u2",
+          "base"
+        ],
+        "ms": {
+          "blood": 2727.164202,
+          "u2": 2727.491039,
+          "base": 3042.159073
+        }
+      },
+      {
+        "input": 1500000000,
+        "expected": 83500000000000,
+        "order": [
+          "base",
+          "u2",
+          "blood"
+        ],
+        "ms": {
+          "base": 3138.122911,
+          "u2": 2764.780839,
+          "blood": 2741.043903
+        }
+      }
+    ]
+  }
+}

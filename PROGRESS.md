@@ -34,6 +34,12 @@ the separate source build and Wine checks.
 - Verified `--long-player` using the documented command and `--verify-only`.
   The controls request two updates for Scythe and one for Blood. Inspect
   both back edges before interpreting the measurements.
+- Ten trials per build at 1.5 billion frames on core 2 with Clang 23.1.8
+  gave medians of 3598.79 ms for Scythe and 3139.92 ms for Blood. Two
+  updates helped both here. Keep the defaults and repeat the four-way
+  comparison on a quiet Ryzen before attributing the entire gap to unrolling.
+  See the [raw controls](benchmarks/player_23_controls.json). This instance
+  has the upstream driver in `/workspace/scratch/recheck/llvm/bin`.
 
 ## Paired release measurements
 
