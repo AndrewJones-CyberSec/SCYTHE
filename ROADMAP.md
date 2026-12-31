@@ -85,13 +85,39 @@ edit, compile, run and repair cycle over adding commands.
 - [ ] Support native 32-bit and 64-bit floating point. Check literals,
       conversions, IEEE behavior, game movement and an AI calculation.
       Compare matching work against Blood and publish raw local results here.
+      Read the [floating point guidance](docs/guidance.md#floating-point) first.
+
+## Design notes from the documentation review
+
+These are proposals. They do not change the priority above or the milestone
+order below.
+The reasoning is in [docs/guidance.md](docs/guidance.md).
+
+- [x] Add an [error, exit code and limit reference](docs/errors.md).
+- [x] Complete the grammar for struct fields, struct values and field access.
+- [x] Check that every production diagnostic code in `src/` appears in
+      `docs/errors.md`. Exercise the reference against the compiler.
+- [ ] With floats, add the conversion, NaN, negative zero and printing cases
+      listed in the guidance to both build modes.
+- [ ] For nested fields and arrays, evaluate assignment targets once. Consider
+      a shared representation for reads, writes and mutable arguments.
+- [ ] Before growable values in 0.0.3, write down the string representation and
+      the ownership rule that 0.0.4 will enforce.
+- [ ] Before modules, add a file identity to spans, diagnostics and cache keys.
+- [ ] Report the line for failed `read_int` and `random` calls, and investigate
+      portable diagnostics for stack exhaustion.
+- [ ] Let a program choose the seed for `random`, so game tests and replays can
+      repeat a run. Calls without a seed can stay as they are.
+- [ ] Report the spread beside each benchmark median and add longer runs.
+
+See [open decisions](docs/guidance.md#open-decisions) for additional context.
 
 ## Reaper acceptance criteria
 
-The first four rules work offline. Fix a unique field read spelling mistake. Correct a unique misspelled function
-name, close an unambiguous missing parenthesis and correct a transposed
-comparison operator such as `=>` in a comparison context. Decline ambiguous
-matches. Never rewrite text inside comments or string literals for these rules.
+The first four rules work offline. They correct a unique misspelled function
+name, correct a unique misspelled field read, close an unambiguous missing
+parenthesis and replace a transposed comparison operator such as `=>`. Decline
+ambiguous matches. Never rewrite text inside comments or string literals for these rules.
 
 1. Use compiler diagnostics and resolved definitions to propose precise edits.
    Preview the diff by default. Keep ordinary check, build and run read-only

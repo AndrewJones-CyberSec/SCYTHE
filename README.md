@@ -25,8 +25,18 @@ and run `scythe run examples/player_health.scy` to see **60**.
 Scythe tools work offline once installed. Cargo's first build fetches locked
 dependencies. Use `cargo test --locked --offline` after that.
 
-Read the [language guide](LANGUAGE_SPEC.md), [architecture](ARCHITECTURE.md),
-[roadmap](ROADMAP.md) and [handoff](PROGRESS.md) for the current scope.
+## Documentation
+
+| Read this | To find |
+| --- | --- |
+| [Language guide](LANGUAGE_SPEC.md) | Syntax, types and built-ins |
+| [Errors and limits](docs/errors.md) | Source diagnostics, runtime errors, exit codes and limits |
+| [Architecture](ARCHITECTURE.md) | How the compiler and Reaper work |
+| [Roadmap](ROADMAP.md) | What comes next |
+| [Progress](PROGRESS.md) | What works today and how it was checked |
+| [Guidance](docs/guidance.md) | Pitfalls and open questions for upcoming features |
+| [Blood comparison](docs/blood.md) | What Scythe learned from Blood |
+| [Agent instructions](AGENTS.md) and [skill](skills/scythe/SKILL.md) | Rules for coding agents |
 
 ## Try Reaper
 

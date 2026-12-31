@@ -27,8 +27,9 @@ test "addition" {
 
 ```text
 file       = (struct | function | test)+
-struct     = "struct" NAME "{" fields "}"
-function   = "fn" NAME "(" [params] ")" ["->" type] block
+struct     = "struct" NAME "{" field (separator field)* [","] "}"
+field      = NAME ":" scalar
+function   = "fn" NAME "(" [params] ")" ["->" result] block
 params     = param ("," param)* [","]
 param      = ["mut"] NAME ":" type
 test       = "test" STRING block
@@ -41,9 +42,17 @@ statement  = "let" NAME [":" type] "=" expression
            | "for" NAME "in" expression (".." | "..=") expression block
 call       = NAME "(" [argument ("," argument)* [","]] ")"
 argument   = expression | "mut" NAME
+value      = NAME "{" init (separator init)* [","] "}"
+init       = NAME ":" expression
+access     = expression "." NAME
+separator  = "," | newline
+scalar     = "int" | "bool" | "str"
+type       = scalar | declared-struct-name
+result     = type | "void"
 ```
 
-Expressions use literals, variable names, parentheses and function calls.
+Expressions use literals, variable names, parentheses, function calls, struct
+values and field access. Field access binds more tightly than any operator.
 Operators in increasing precedence are `||`, `&&`, `== !=`, `< <= > >=`,
 `+ -`, `* / %` and prefix `- !`. Binary operators associate left. Operands
 and call arguments evaluate left to right. Boolean AND and OR short-circuit.
@@ -97,4 +106,6 @@ including indirectly in an expression. Save a value to a local first.
 | `random(upper)` | Return a game random integer in `0..upper`. Trap if upper is nonpositive |
 
 The initial host is 64-bit Linux. Integer exit codes are subject to host
-limits. Traps write to standard error and exit with status 1.
+limits. Traps write to standard error and exit with status 1. See
+[docs/errors.md](docs/errors.md) for source diagnostic IDs, runtime messages,
+exit behavior and selected limits.

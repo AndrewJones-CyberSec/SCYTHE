@@ -14,6 +14,31 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
 4. Next add native floats, test the numeric edge cases and time the
    expanded [paired workloads](benchmarks/README.md) against Blood.
 
+## Guidance branch review
+
+- Reviewed `docs/codex-guidance` at `33c5a83` against `dev` at `40ce812`.
+  The eight changed files are Markdown. `cargo test --locked --offline`
+  passed all 80 tests on the branch. A separate reference check matched all
+  42 production diagnostic IDs. It exercised 41 via the CLI and E0306 by
+  passing the checker a deliberately inconsistent tree. E0200 only appeared
+  in a renderer unit test. All 84 tests passed with the four added reference
+  checks, and Clippy passed with warnings denied.
+- Built and ran 11 runtime failure cases in both modes. Verified entry
+  statuses, empty tests, preview versus apply, the 16/17 edit boundary,
+  parser depth and height, exact/oversized test output and a five-second
+  timeout. The timeout belongs to the case (124). The suite exited 1 and
+  proceeded to the next test. The compiler exposes no heap-owned values,
+  but the compiler itself and buffered I/O can allocate.
+- Clang 19 accepted `double 0.1` and rejected `float 0.1` in textual IR.
+  A dynamic `frem` needed `-lm` on this host. Corrected the conversion,
+  precision, NaN and literal notes. Removed the assumed speed tie based
+  on a common driver, the proposed early C milestone and the suggestion to
+  consider unchecked indexing. Shared tools cannot guarantee matching output
+  cost. Interoperability already has a roadmap slot. Keep bounds checks
+  unless the compiler proves them redundant. The milestone order is unchanged.
+- The owner separately requested Windows support. Verify a Windows compiler
+  and its generated executables, distinguishing Wine from a native Windows host.
+
 ## Player checkpoint
 
 - The original [Player program](examples/player.scy) prints 75. Its two tests
