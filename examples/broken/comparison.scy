@@ -1,0 +1,13 @@
+fn unlocked(level: int) -> bool {
+    return level => 5
+}
+
+fn main() {
+    print(unlocked(5))
+}
+
+test "level boundary" {
+    assert !unlocked(4)
+    assert unlocked(5)
+    assert unlocked(6)
+}

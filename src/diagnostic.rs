@@ -34,7 +34,11 @@ pub struct Lines {
 impl Lines {
     pub fn new(source: &str) -> Self {
         let mut starts = vec![0];
-        starts.extend(source.match_indices('\n').map(|(at, _)| at + 1));
+        for (at, byte) in source.bytes().enumerate() {
+            if byte == b'\n' || (byte == b'\r' && source.as_bytes().get(at + 1) != Some(&b'\n')) {
+                starts.push(at + 1);
+            }
+        }
         Self { starts }
     }
 
@@ -142,13 +146,13 @@ impl Diagnostic {
         let lines = Lines::new(source);
         let (line, column) = lines.location(source, self.span.start);
         let text = source[lines.starts[line - 1]..]
-            .split('\n')
+            .split(['\r', '\n'])
             .next()
             .unwrap_or("")
             .trim_end_matches('\r');
         let highlighted = &source[self.span.start..self.span.end];
         let width = highlighted
-            .split('\n')
+            .split(['\r', '\n'])
             .next()
             .unwrap_or("")
             .chars()
@@ -209,6 +213,12 @@ mod tests {
         assert_eq!(v["related"][0]["span"]["end_column"], 2);
         assert!(diag.render("foo.scy", source).contains("foo.scy:2:2"));
         assert_eq!(Lines::new(source).location(source, source.len()), (3, 1));
+    }
+    #[test]
+    fn line_endings_agree_with_the_lexer() {
+        let s = "a\rb\r\nc\nd";
+        assert_eq!(Lines::new(s).location(s, 7), (4, 1));
+        assert_eq!(Lines::new(s).location(s, 2), (2, 1));
     }
     #[test]
     fn diagnostics_bound_and_sanitize_excerpts() {

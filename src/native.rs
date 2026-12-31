@@ -1,5 +1,8 @@
 //! Native linking and isolated execution. Never link into a user file directly.
-use crate::{ast::Program, llvm};
+use crate::{
+    ast::{Program, Span},
+    llvm,
+};
 use serde_json::{json, Value};
 use std::ffi::OsString;
 use std::fs;
@@ -14,6 +17,9 @@ pub fn clang() -> OsString {
     std::env::var_os("SCYTHE_CLANG").unwrap_or_else(|| "clang".into())
 }
 
+const TEST_DRIVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/test_main.o"));
+const COVERAGE_DRIVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/coverage.o"));
+
 pub struct Binary {
     _work: TempDir,
     pub path: PathBuf,
@@ -26,12 +32,17 @@ impl Binary {
         tests: bool,
         release: bool,
     ) -> io::Result<Self> {
+        Self::link(
+            &llvm::emit(program, source, tests),
+            tests.then_some(TEST_DRIVER),
+            release,
+        )
+    }
+
+    fn link(ir: &str, test_driver: Option<&[u8]>, release: bool) -> io::Result<Self> {
         let work = tempfile::Builder::new().prefix("scythe-").tempdir()?;
         let path = work.path().join("app");
-        fs::write(
-            work.path().join("program.ll"),
-            llvm::emit(program, source, tests),
-        )?;
+        fs::write(work.path().join("program.ll"), ir)?;
         fs::write(
             work.path().join("runtime.o"),
             include_bytes!(concat!(env!("OUT_DIR"), "/runtime.o")),
@@ -47,15 +58,14 @@ impl Binary {
         if cfg!(target_os = "linux") {
             args.arg("-Wl,--gc-sections");
         }
-        if tests {
-            fs::write(
-                work.path().join("test_main.o"),
-                include_bytes!(concat!(env!("OUT_DIR"), "/test_main.o")),
-            )?;
+        if let Some(driver) = test_driver {
+            fs::write(work.path().join("test_main.o"), driver)?;
             args.arg("test_main.o");
         }
-        let output=args.current_dir(work.path()).output().map_err(|e| io::Error::new(e.kind(),
-            format!("could not run {:?} ({e}). Install Clang 16+ or set SCYTHE_CLANG to its absolute path.",clang())))?;
+        let output = args.current_dir(work.path()).output().map_err(|e| {
+            let driver = clang();
+            io::Error::new(e.kind(),format!("could not run {driver:?} ({e}). Install Clang 16+ or set SCYTHE_CLANG to its absolute path."))
+        })?;
         if !output.status.success() {
             return Err(io::Error::other(format!(
                 "native build failed ({})\n{}",
@@ -117,6 +127,7 @@ pub struct Case {
     pub status: i32,
     pub stdout: String,
     pub stderr: String,
+    pub coverage: u64,
 }
 impl Case {
     pub fn json(&self) -> Value {
@@ -164,16 +175,34 @@ impl TestReport {
 }
 
 pub fn tests(program: &Program, source: &str, release: bool) -> io::Result<TestReport> {
+    run_tests(program, source, release, &[])
+}
+
+pub(crate) fn run_tests(
+    program: &Program,
+    source: &str,
+    release: bool,
+    probes: &[Span],
+) -> io::Result<TestReport> {
     let mut report = TestReport { cases: vec![] };
     if program.tests.is_empty() {
         return Ok(report);
     }
-    let binary = Binary::compile(program, source, true, release)?;
+    let binary = if probes.is_empty() {
+        Binary::compile(program, source, true, release)?
+    } else {
+        Binary::link(
+            &llvm::emit_probed(program, source, probes),
+            Some(COVERAGE_DRIVER),
+            release,
+        )?
+    };
     for (i, test) in program.tests.iter().enumerate() {
         let command = Command::new(&binary.path);
         report.cases.push(run_case(
             command,
             i,
+            !probes.is_empty(),
             &test.name.text,
             Duration::from_secs(5),
         )?);
@@ -188,11 +217,17 @@ fn capture(stream: impl Read) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
-fn run_case(mut command: Command, index: usize, name: &str, timeout: Duration) -> io::Result<Case> {
+fn run_case(
+    mut command: Command,
+    index: usize,
+    probed: bool,
+    name: &str,
+    timeout: Duration,
+) -> io::Result<Case> {
     // One process per case isolates traps and mutable runtime state. Drain
     // both pipes concurrently so an output-heavy test can't block on a pipe.
+    command.arg(index.to_string());
     let mut child = command
-        .arg(index.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -223,7 +258,18 @@ fn run_case(mut command: Command, index: usize, name: &str, timeout: Duration) -
         status = 1;
         stderr.push_str("test exceeded the 1 MiB output limit\n");
     }
+    let mut coverage = 0;
+    if probed && status == 0 {
+        coverage = stderr
+            .strip_prefix("SCYTHE-COVERAGE:")
+            .and_then(|s| s.trim_end().parse::<u64>().ok())
+            .ok_or_else(|| {
+                io::Error::other("missing or invalid coverage record from test runner")
+            })?;
+        stderr.clear();
+    }
     Ok(Case {
+        coverage,
         name: name.into(),
         status,
         stdout: String::from_utf8_lossy(&out).into_owned(),

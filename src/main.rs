@@ -2,6 +2,7 @@ use scythe::{
     analyze, check,
     diagnostic::{visible, Diagnostic},
     native::{self, Binary},
+    reaper,
 };
 use serde_json::{json, Value};
 use std::{
@@ -17,9 +18,11 @@ const HELP: &str = "Scythe — native compiler and test runner
   scythe build FILE.scy [-o PATH]        Write a native program (default build/NAME)
   scythe run FILE.scy                    Compile and run the program
   scythe test FILE.scy                   Run named tests in separate processes
+  scythe repair FILE.scy [--apply]       Preview or write a verified correction
   scythe version                         Show the compiler version
 
 Options
+  --dry-run     Preview a repair without writing (the default)
   --release     Optimize build, run or test with LLVM -O3
   --json        Return machine-readable results, including errors
   --help        Show this guide";
@@ -30,6 +33,8 @@ struct Cli {
     file: String,
     output: Option<PathBuf>,
     release: bool,
+    apply: bool,
+    dry_run: bool,
     json: bool,
 }
 
@@ -73,6 +78,8 @@ impl Cli {
                         self.command = "version".into()
                     }
                     "--json" => {}
+                    "--apply" => self.apply = true,
+                    "--dry-run" => self.dry_run = true,
                     "--release" => self.release = true,
                     "-o" if self.output.is_none() => {
                         let path = args.next().ok_or("provide an output path after -o")?;
@@ -94,6 +101,12 @@ impl Cli {
         if self.command.is_empty() {
             self.command = "help".into();
         }
+        if (self.apply || self.dry_run) && self.command != "repair" {
+            return Err("--apply and --dry-run require scythe repair".into());
+        }
+        if self.apply && self.dry_run {
+            return Err("choose either --apply or --dry-run".into());
+        }
         if self.output.is_some() && self.command != "build" {
             return Err("-o is only available for scythe build".into());
         }
@@ -103,7 +116,7 @@ impl Cli {
         match self.command.as_str() {
             "help" | "version" if !self.file.is_empty() => Err("unexpected file argument".into()),
             "help" | "version" => Ok(()),
-            "run" | "build" | "check" | "test" => {
+            "run" | "build" | "check" | "test" | "repair" => {
                 if !self.file.ends_with(".scy") {
                     return Err(format!("usage: scythe {} FILE.scy", self.command));
                 }
@@ -163,6 +176,16 @@ impl Cli {
         let file = Path::new(&self.file);
         let source = fs::read_to_string(file)
             .map_err(|e| io::Error::new(e.kind(), format!("cannot read {} ({e})", self.file)))?;
+        if self.command == "repair" {
+            let report = reaper::repair(file, &source, self.apply)?;
+            let code = i32::from(!report.ok());
+            if self.json {
+                self.report(report.json(&source), code);
+            } else {
+                print!("{}", report.render(&self.file, &source));
+            }
+            return Ok(code);
+        }
         let program = match analyze(&source) {
             Ok(p) => p,
             Err(diag) => return Ok(self.diagnose(diag, &source)),

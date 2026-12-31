@@ -27,3 +27,26 @@ dependencies. Use `cargo test --locked --offline` after that.
 
 Read the [language guide](LANGUAGE_SPEC.md), [architecture](ARCHITECTURE.md),
 [roadmap](ROADMAP.md) and [handoff](PROGRESS.md) for the current scope.
+
+## Try Reaper
+
+Use a copy so the broken example remains available. Preview is the default.
+
+```sh
+mkdir -p build
+cp examples/broken/comparison.scy build/demo.scy
+scythe repair build/demo.scy
+scythe repair build/demo.scy --apply
+scythe run build/demo.scy
+```
+
+You should see `=>` change to `>=` and the program print `true`. Try
+`typo.scy` and `parenthesis.scy` from the same folder. A unique function-name
+typo, a clearly missing closing parenthesis and a reversed comparison operator
+are the three initial corrections.
+
+Reaper previews exact edits and runs the candidate's tests. It refuses to
+edit tests or write untested changes. Every edited expression must execute in
+a passing test. That verifies execution and the assertions you wrote. It
+cannot prove a change matches your intent. Review the preview and include
+meaningful tests. Only run builds, tests and repairs on trusted code.

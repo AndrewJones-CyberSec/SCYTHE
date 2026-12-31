@@ -4,6 +4,7 @@
 
 use crate::ast::*;
 use crate::diagnostic::Lines;
+use crate::graph::{Definition, Graph};
 use std::collections::HashMap;
 use std::fmt::{Arguments, Write};
 
@@ -37,17 +38,48 @@ fn ty(value: Type) -> &'static str {
 }
 
 pub fn emit(program: &Program, source: &str, tests: bool) -> String {
+    module(program, source, tests, &[])
+}
+
+/// Reaper test mode. Each nonempty range identifies the replacement text in
+/// the final candidate. The corresponding bit reports evaluation of the
+/// smallest enclosing expression, not merely entry into its function.
+pub fn emit_probed(program: &Program, source: &str, edits: &[Span]) -> String {
+    module(program, source, true, edits)
+}
+
+fn module(program: &Program, source: &str, tests: bool, edits: &[Span]) -> String {
     let lines = Lines::new(source);
     let mut literals = Literals::default();
     let mut ir = String::from(PRELUDE);
-    for f in &program.functions {
+    let mut probes: Vec<_> = edits
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, span)| span.start < span.end)
+        .collect();
+    if !probes.is_empty() {
+        ir.push_str("declare void @sc_hit(i64)\n");
+    }
+    // Analyze the whole file, then omit functions this entry cannot call.
+    // In particular, test helpers should add no code to a normal build.
+    let graph = Graph::new(program);
+    let main = graph.function("main");
+    let needed = if tests {
+        graph.reachable((0..program.tests.len()).map(Definition::Test))
+    } else {
+        graph.reachable(main.map(Definition::Function))
+    };
+    for index in needed {
+        let f = &program.functions[index];
         let name = format!("sc_fn_{}", f.name.text);
-        Procedure::new(&lines, &mut literals).define(&mut ir, &name, &f.params, f.ret, &f.body);
+        Procedure::new(&lines, &mut literals, &mut probes)
+            .define(&mut ir, &name, &f.params, f.ret, &f.body);
     }
     if tests {
         for (index, test) in program.tests.iter().enumerate() {
             let name = format!("sc_case_{index}");
-            Procedure::new(&lines, &mut literals).define(
+            Procedure::new(&lines, &mut literals, &mut probes).define(
                 &mut ir,
                 &name,
                 &[],
@@ -58,11 +90,7 @@ pub fn emit(program: &Program, source: &str, tests: bool) -> String {
         test_dispatch(&mut ir, program.tests.len());
     } else {
         ir.push_str("\ndefine i32 @main() {\n");
-        if program
-            .functions
-            .iter()
-            .any(|f| f.name.text == "main" && f.ret == Type::Int)
-        {
+        if main.is_some_and(|i| program.functions[i].ret == Type::Int) {
             ir.push_str("  %result = call i64 @sc_fn_main()\n  %status = trunc i64 %result to i32\n  ret i32 %status\n");
         } else {
             ir.push_str("  call void @sc_fn_main()\n  ret i32 0\n");
@@ -134,6 +162,7 @@ struct Loop {
 struct Procedure<'a> {
     lines: &'a Lines,
     strings: &'a mut Literals,
+    probes: &'a mut Vec<(usize, Span)>,
     slots: String,
     body: String,
     serial: usize,
@@ -142,10 +171,15 @@ struct Procedure<'a> {
 }
 
 impl<'a> Procedure<'a> {
-    fn new(lines: &'a Lines, strings: &'a mut Literals) -> Self {
+    fn new(
+        lines: &'a Lines,
+        strings: &'a mut Literals,
+        probes: &'a mut Vec<(usize, Span)>,
+    ) -> Self {
         Self {
             lines,
             strings,
+            probes,
             slots: String::new(),
             body: String::new(),
             serial: 0,
@@ -351,7 +385,7 @@ impl<'a> Procedure<'a> {
     }
 
     fn expr(&mut self, e: &Expr) -> String {
-        match &e.kind {
+        let result = match &e.kind {
             ExprKind::Int(n) => n.to_string(),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Str(s) => self.strings.intern(s),
@@ -367,12 +401,27 @@ impl<'a> Procedure<'a> {
             ExprKind::Binary(lhs, op, rhs) => {
                 let a = self.expr(lhs);
                 if matches!(op, Binary::And | Binary::Or) {
-                    return self.short_circuit(&a, *op, rhs);
+                    self.short_circuit(&a, *op, rhs)
+                } else {
+                    let b = self.expr(rhs);
+                    self.binary(*op, lhs.ty, &a, &b, e.span)
                 }
-                let b = self.expr(rhs);
-                self.binary(*op, lhs.ty, &a, &b, e.span)
             }
+        };
+        // Walk postorder so a child consumes its probe before its parent.
+        // In particular, an unevaluated RHS must leave its bit clear even
+        // when its short-circuit parent produces a value.
+        if !self.probes.is_empty() {
+            self.probes.retain(|(index, edit)| {
+                if e.span.start <= edit.start && edit.end <= e.span.end {
+                    writeln!(self.body, "  call void @sc_hit(i64 {index})").unwrap();
+                    false
+                } else {
+                    true
+                }
+            });
         }
+        result
     }
 
     fn short_circuit(&mut self, lhs: &str, op: Binary, rhs: &Expr) -> String {
@@ -527,14 +576,63 @@ mod tests {
 
     #[test]
     fn normal_build_omits_test_code_and_test_only_data() {
-        let source = r#"fn main() {} test "sample" { print("test-only") }"#;
+        let source = r#"
+            fn main() { print("program-only") }
+            fn helper() { print("test-only") }
+            fn unused() { unused() }
+            test "sample" { helper() }
+        "#;
         let normal = compile(source, false);
         let tests = compile(source, true);
         assert!(normal.contains("define i32 @main()"));
         assert!(!normal.contains("@sc_test"));
         assert!(!normal.contains("test-only"));
+        assert!(!normal.contains("@sc_fn_helper"));
+        assert!(!normal.contains("@sc_fn_unused"));
         assert!(!tests.contains("define i32 @main()"));
+        assert!(!tests.contains("program-only"));
+        assert!(!tests.contains("@sc_fn_unused"));
         assert!(tests.contains("define void @sc_test(i64"));
+        assert!(tests.contains("call void @sc_fn_helper()"));
         assert!(tests.contains("test-only"));
+    }
+
+    #[test]
+    fn reaper_probes_belong_to_the_innermost_expression_on_the_taken_path() {
+        let src = r#"
+            fn main() { print("unused") }
+            fn value(n: int) -> int { return n }
+            fn valid(n: int) -> bool { return n == 0 || (value(n) >= 1) }
+            test "short circuit" { assert valid(0) }
+        "#;
+        let program = crate::analyze(src).unwrap();
+        let comparison = src.find(">=").unwrap();
+        let call = src.find("value(n)").unwrap();
+        let close = src.find("1)").unwrap() + 1;
+        let unused = src.find("print").unwrap();
+        let ir = emit_probed(
+            &program,
+            src,
+            &[
+                Span::new(comparison, comparison + 2),
+                Span::new(call, call + 5),
+                Span::new(call + 7, call + 8),
+                Span::new(close, close + 1),
+                Span::new(unused, unused + 5),
+            ],
+        );
+        // The callee spelling and its closing parenthesis are both covered
+        // after the call. The grouped comparison owns its operator and closer.
+        // No probe leaks into the join block when the RHS is skipped.
+        let (_, rhs) = ir.split_once("call i64 @sc_fn_value").unwrap();
+        let (rhs, _) = rhs.split_once("br label").unwrap();
+        let (call, cmp) = rhs.split_once("icmp sge").unwrap();
+        assert!(call.contains("@sc_hit(i64 1)"));
+        assert!(call.contains("@sc_hit(i64 2)"));
+        assert!(cmp.contains("@sc_hit(i64 0)"));
+        assert!(cmp.contains("@sc_hit(i64 3)"));
+        assert_eq!(ir.matches("call void @sc_hit").count(), 4);
+        assert!(!emit(&program, src, true).contains("sc_hit"));
+        assert!(!emit(&program, src, false).contains("sc_hit"));
     }
 }

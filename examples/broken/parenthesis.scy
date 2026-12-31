@@ -1,0 +1,15 @@
+fn double(n: int) -> int {
+    return 2 * n
+}
+
+fn score() -> int {
+    return double(21 // insert the missing parenthesis before this comment
+}
+
+fn main() {
+    print(score())
+}
+
+test "double the points" {
+    assert score() == 42
+}

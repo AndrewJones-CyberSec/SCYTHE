@@ -1,6 +1,6 @@
 # Scythe development handoff
 
-**Stage** — Native compiler running. The owner authorized implementation
+**Stage** — Native compiler and Reaper running. The owner authorized implementation
 and verified pushes to `dev` only. Never merge into `main` without approval.
 
 ## Resume here
@@ -11,9 +11,22 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
    activate Rust 1.85.1 and Clang 19.1.7. Otherwise see [README](README.md).
 3. Run `cargo test --locked`, then `cargo build --release --locked`. Use
    `target/release/scythe run examples/player_health.scy`.
-4. Next implement the Reaper verification and preview flow, exercise
-   interactive examples, and finish the [release checks](ROADMAP.md).
-   Compare with Blood using matched inputs, not anecdotal speed claims.
+4. Next add the interactive examples, measure matched workloads against
+   Blood and improve warm tests with dependency-aware reuse. Finish the
+   [release checks](ROADMAP.md).
+
+## Reaper and reachability checkpoint
+
+- `cargo test --locked --offline` passed 49 tests (30 library, 4 CLI, 5
+  LLVM, 2 native, 8 Reaper). `cargo clippy --locked --offline --all-targets
+  -- -D warnings` and the release build passed.
+- On disposable copies of all three [broken examples](examples/broken),
+  `scythe repair FILE --apply`, `scythe run FILE --release` and
+  `scythe test FILE --release` succeeded. Outputs were true, 42 and 75.
+  No edits to tests are permitted. Only passing tests that execute the
+  edited expressions can authorize a write. Verification always runs fresh.
+- The compiler checks the entire file and emits reachable definitions only.
+  Line locations count Unicode scalars and handle CR, LF and CRLF.
 
 ## Native compiler checkpoint
 

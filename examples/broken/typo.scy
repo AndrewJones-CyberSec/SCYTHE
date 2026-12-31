@@ -1,0 +1,12 @@
+// A transposed name. Reaper should leave this comment and the text alone.
+fn show_health(health: int) {
+    pritn(health)
+}
+
+fn main() {
+    show_health(75)
+}
+
+test "show the starting health" {
+    show_health(100)
+}

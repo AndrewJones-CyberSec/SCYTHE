@@ -1,9 +1,9 @@
 # Scythe roadmap
 
-Scythe is a proposed statically typed, memory-safe language for AI and game
+Scythe aims to be a statically typed, memory-safe language for AI and game
 development. ScytheC is the compiler, `scythe` the CLI, `.scy` the file extension,
 Reaper the repair engine and Reap the package manager. The current state lives
-in [PROGRESS.md](PROGRESS.md). Everything below is a target until verified.
+in [PROGRESS.md](PROGRESS.md). Checked items below have been demonstrated in the working compiler.
 
 ## Design rule
 
@@ -62,15 +62,15 @@ edit, compile, run and repair cycle over adding commands.
 
 ## 0.0.1-dev release checks
 
-- [ ] Demonstrate variables, integer arithmetic, functions, returns, conditions,
+- [x] Demonstrate variables, integer arithmetic, functions, returns, conditions,
       loops, strings, booleans and static type errors with executable tests.
-- [ ] Produce readable diagnostics and JSON from one representation. Include
+- [x] Produce readable diagnostics and JSON from one representation. Include
       stable IDs, file, line, column, exact span, category, expected and actual
       values where known, cause, suggested edits, related definitions and
       verification commands where applicable.
-- [ ] Run built-in `test` blocks with `assert`. Check successes, failures and
+- [x] Run built-in `test` blocks with `assert`. Check successes, failures and
       empty selection separately. Add compiler unit and end-to-end tests.
-- [ ] Demonstrate three deterministic Reaper corrections and refusal cases.
+- [x] Demonstrate three deterministic Reaper corrections and refusal cases.
 - [ ] Build and run Hello World, calculator, Fibonacci, primes, a guessing
       game and a text RPG. Add input and any required language features for
       interactive examples. Include broken examples with expected diagnostics.

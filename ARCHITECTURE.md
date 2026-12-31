@@ -31,3 +31,25 @@ The first version checks one complete file per invocation. It does not cache
 test verdicts. [Blood research](docs/blood.md) explains how to separate
 signature, body, ownership and test dependencies when incrementality arrives.
 A fresh build must remain the reference for later cached work.
+
+## Reaper verification
+
+The first diagnostic with a precise correction starts a new in-memory
+candidate. Reaper maps offsets through previous changes, checks UTF-8
+boundaries and rejects overlaps, changes in tests or more than 16 edits.
+Reanalysis after each step catches type errors before any file is written.
+
+The compiler emits functions reachable from the selected entry, retaining
+full source checking for unreachable code. Reaper builds the normal program
+when a main exists and separately emits a test executable with a probe for
+each replacement span. Each probe marks evaluation of the smallest enclosing
+expression. A branch skipped at runtime or a short-circuited operand cannot
+supply evidence for a change inside it. The coverage driver sends the result
+to the parent after each successful test. Normal executables contain no probes.
+
+Applying requires passing all tests and exercising every edit. A temporary
+file in the source directory preserves permissions. The driver checks that
+the original bytes still match immediately before renaming. This guards
+against stale edits during verification, but concurrent editors do not share
+a lock. Do not save another change during repair. Symlinks, hard-linked
+files and read-only inputs are refused for writes.

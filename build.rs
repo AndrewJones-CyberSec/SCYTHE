@@ -10,10 +10,19 @@ fn main() {
     );
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=CC");
-    for name in ["runtime", "test_main"] {
-        let path = format!("runtime/{name}.c");
+    for name in ["runtime", "test_main", "coverage"] {
+        let source = if name == "coverage" {
+            "test_main"
+        } else {
+            name
+        };
+        let path = format!("runtime/{source}.c");
         println!("cargo:rerun-if-changed={path}");
-        let status = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        let mut cc = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()));
+        if name == "coverage" {
+            cc.arg("-DSCYTHE_COVERAGE");
+        }
+        let status = cc
             .args([
                 "-std=c11",
                 "-Wall",

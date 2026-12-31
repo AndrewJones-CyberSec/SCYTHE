@@ -73,7 +73,7 @@ pub fn check(program: &mut Program) -> Checked<()> {
                 "E0501",
                 f.name.span,
                 format!(
-                    "'{}' can finish without returning an {}",
+                    "'{}' can finish without returning a value of type {}",
                     f.name.text, f.ret
                 ),
             )
