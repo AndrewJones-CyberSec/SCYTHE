@@ -1,0 +1,36 @@
+namespace twins
+
+priv fn is_prime(n: i64) -> bool {
+    if n < 2 { return false }
+    if n % 2 == 0 { return n == 2 }
+    let divisor: i64 = 3
+    while divisor * divisor <= n {
+        if n % divisor == 0 { return false }
+        divisor += 2
+    }
+    return true
+}
+
+priv fn count_primes(limit: i64) -> i64 {
+    let count: i64 = 0
+    let n: i64 = 2
+    while n <= limit {
+        if is_prime(n) {
+            count += 1
+        }
+        n += 1
+    }
+    return count
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let input = std.sys.Stdio.read_all_bytes(64)?.to_str()?
+    let result = count_primes(std.num.parse_i64(input.trim())?)
+    std.sys.Stdio.write_out("$result\n")?
+}
+
+test "small primes" {
+    assert count_primes(1) == 0
+    assert count_primes(10) == 4
+    assert count_primes(100) == 25
+}

@@ -37,6 +37,10 @@ fn builtins() -> Signatures {
     .collect()
 }
 
+pub(crate) fn is_builtin(name: &str) -> bool {
+    builtins().contains_key(name)
+}
+
 pub fn check(program: &mut Program) -> Checked<()> {
     let mut signatures = builtins();
     for f in &program.functions {

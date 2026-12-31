@@ -29,6 +29,7 @@ pub struct Diagnostic {
 
 pub struct Lines {
     starts: Vec<usize>,
+    ascii: bool,
 }
 
 impl Lines {
@@ -39,7 +40,10 @@ impl Lines {
                 starts.push(at + 1);
             }
         }
-        Self { starts }
+        Self {
+            starts,
+            ascii: source.is_ascii(),
+        }
     }
 
     pub fn line(&self, byte: usize) -> usize {
@@ -48,10 +52,13 @@ impl Lines {
 
     pub fn location(&self, source: &str, byte: usize) -> (usize, usize) {
         let line = self.line(byte);
-        (
-            line,
-            source[self.starts[line - 1]..byte].chars().count() + 1,
-        )
+        let start = self.starts[line - 1];
+        let offset = if self.ascii {
+            byte - start
+        } else {
+            source[start..byte].chars().count()
+        };
+        (line, offset + 1)
     }
 
     pub fn range(&self, source: &str, span: Span) -> Value {

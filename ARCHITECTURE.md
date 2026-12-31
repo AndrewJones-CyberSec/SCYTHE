@@ -27,8 +27,8 @@ storage. The language exposes no raw pointers, heap objects or foreign calls.
 This small value model defers ownership analysis until there are actual owned
 resources. Stack exhaustion from deep recursion remains possible.
 
-The first version checks one complete file per invocation. It does not cache
-test verdicts. [Blood research](docs/blood.md) explains how to separate
+The first version checks one complete file per invocation and caches eligible
+test passes. [Blood research](docs/blood.md) explains how to separate
 signature, body, ownership and test dependencies when incrementality arrives.
 A fresh build must remain the reference for later cached work.
 
@@ -53,3 +53,23 @@ the original bytes still match immediately before renaming. This guards
 against stale edits during verification, but concurrent editors do not share
 a lock. Do not save another change during repair. Symlinks, hard-linked
 files and read-only inputs are refused for writes.
+
+## Incremental test results
+
+The graph records call sites and walks dependencies iteratively through
+recursion. Each pure test has a BLAKE3 key covering its declaration and all
+transitively called function declarations, including signatures and bodies.
+It also includes the Scythe executable with its embedded runtime, optimization
+mode, Clang driver file and relevant path settings. Inputs that use output,
+randomness or stdin anywhere in the call graph always execute.
+
+For each canonical source path and build mode the driver keeps one
+checksummed list of successful keys under `$XDG_CACHE_HOME/scythe/tests-v1`
+(or `~/.cache/scythe/tests-v1`). Only missed tests enter code generation.
+A corrupt or unavailable snapshot triggers fresh execution. This is trusted
+local data. Use `scythe test FILE.scy --clean` after external toolchain changes,
+especially changes behind a wrapper, OS libraries or resource limits.
+A clean run refreshes the snapshot. Reaper always bypasses reuse.
+
+This is test selection, not a full incremental compiler. Program builds
+always compile from source. The checker still visits all definitions.

@@ -53,6 +53,7 @@ pub struct Program {
 }
 #[derive(Debug)]
 pub struct Function {
+    pub span: Span,
     pub name: Name,
     pub params: Vec<(Name, Type)>,
     pub ret: Type,
@@ -60,6 +61,7 @@ pub struct Function {
 }
 #[derive(Debug)]
 pub struct Test {
+    pub span: Span,
     pub name: Name,
     pub body: Block,
 }

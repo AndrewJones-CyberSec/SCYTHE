@@ -1,0 +1,74 @@
+namespace twins
+
+priv fn fib(n: i64) -> i64 {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+
+priv fn tenth() -> i64 {
+    return fib(10)
+}
+
+priv fn within_limit(n: i64) -> bool {
+    return n == 0 || 100 / n >= 2
+}
+
+priv fn scaled(n: i64) -> bool {
+    return n != 0 && 100 / n >= 2
+}
+
+priv fn steps(n: i64) -> i64 {
+    let count: i64 = 0
+    for i in 1..=n {
+        if i == 4 { continue }
+        if i > 6 { break }
+        count += i
+    }
+    return count
+}
+
+priv fn arithmetic(n: i64) -> i64 {
+    if n == 0 { return 100 / n }
+    if n == -1 { return (-9223372036854775807 - 1) / n }
+    if n == -2 { return 100 % (n + 2) }
+    if n == -3 { return (-9223372036854775807 - 1) % (n + 2) }
+    if n == -4 { return 9223372036854775807 - n }
+    if n == -5 { return 9223372036854775807 * n }
+    if n == -9223372036854775807 - 1 { return -n }
+    return n + 1
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let input = std.sys.Stdio.read_all_bytes(64)?.to_str()?
+    let result = arithmetic(std.num.parse_i64(input.trim())?)
+    std.sys.Stdio.write_out("$result\n")?
+}
+
+test "recursion" {
+    assert tenth() == 55
+}
+
+test "short circuit" {
+    assert within_limit(0)
+    assert !scaled(0)
+    assert scaled(2)
+    assert !within_limit(51)
+}
+
+test "range and control flow" {
+    assert steps(0) == 0
+    assert steps(3) == 6
+    assert steps(10) == 17
+}
+
+test "signs" {
+    let n: i64 = -7
+    assert n / 3 == -2
+    assert n % 3 == -1
+}
+
+test "strings" {
+    let name = "Scythe 🚀"
+    assert name == "Scythe 🚀"
+    assert name != "Blood"
+}

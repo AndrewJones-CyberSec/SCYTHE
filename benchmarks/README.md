@@ -1,0 +1,76 @@
+# Compare Scythe with Blood
+
+Run these checks on a quiet Linux host with Python 3.11+, Git, a release build
+of Scythe, Clang 16+ and [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28).
+Verify the Blood archive against the release's SHA256SUMS.txt before extracting.
+Keep its `std-store` next to the `blood` executable. The harness uses no Python
+packages and installs nothing.
+
+```sh
+cargo build --release --locked
+python3 benchmarks/compare.py --verify-only
+python3 benchmarks/compare.py --runs 6
+python3 benchmarks/compare.py --runs 6 --runtime-runs 24 --json > /tmp/scythe-vs-blood.json
+```
+
+Use `--blood PATH`, `--clang PATH` or `--scythe PATH` to select tools. The default
+Scythe executable is `target/release/scythe`. Each run uses disposable copies of
+the fixtures and local caches. Avoid changing compiler binaries or sources during
+a run. The JSON report includes the Git revision and dirty flag, tool versions,
+binary hashes, host CPU, inputs, expected answers, test counts and raw samples.
+
+## Correctness first
+
+- The paired kernels and test blocks must match after accounting for Blood's
+  namespace, visibility and `i64` spelling. Each language supplies its own
+  entry point to read one number and write one answer.
+- `primes` counts primes through a limit using trial division. An independent
+  Python sieve checks each result.
+- `game` updates a bouncing character's position and score. A separate check
+  sums the closed-form positions over the 512-frame horizontal cycle and
+  47-frame jump. This measures integer game logic without graphics or input
+  handling in the inner loop.
+- `parity` exercises recursive Fibonacci, empty and inclusive ranges, loop
+  control, short-circuiting, signed division and remainder, and UTF-8 equality.
+  The harness deliberately triggers signed overflow for addition, subtraction,
+  multiplication and negation, division and remainder by zero, and the minimum
+  integer divided or reduced modulo −1 in release builds.
+  Both tools must reject malformed code and type errors, detect a failed
+  assertion and distinguish an empty test selection. Changing the base case
+  of a recursive helper must invalidate its caller's previously passing test.
+- In copies of `parity`, the harness injects a misspelled function, missing
+  parenthesis and transposed comparison. It tries `scythe repair --apply` and
+  `blood lint --fix`, checking for exact source restoration and rerunning the
+  five tests after successful edits. Reaper must identify the expected test
+  that exercised each changed expression. A load refusal from Blood is reported
+  separately. Blood's lint fixes target already checked code. A Blood-only
+  control must remove a redundant `i64.clone()` and pass the tests. Scythe
+  has no corresponding clone operation. These checks compare tool behavior
+  on specific inputs without assuming the tools have the same purpose.
+  Reaper must also leave a type mismatch and the ambiguous `fib(n - 2`
+  untouched. The latter could mean either `fib(n) - 2` or `fib(n - 2)`.
+
+## Reading the table
+
+Each row is a wall-clock median in milliseconds. Use `--runtime-runs` to collect
+more execution samples without extra cold builds. Order alternates between
+Scythe first and Blood first. Every compiler command starts a new process.
+Source staging, cleanup and Python reference calculations stay outside the
+timer. Any unexpected status, missing test or wrong answer aborts the run.
+
+| Metric | Work included |
+| --- | --- |
+| `build` | Fresh project and cache through native linking. Scythe uses `build main.scy --release -o app`. Blood uses `build --opt 3 --offline --release -o app` with `BLOOD_CPU=generic`. Both use the same Clang and checked signed 64-bit arithmetic. Every output binary is exercised. |
+| `first_test` | First `test --json` after the fresh build. Each tool must execute the one available test. |
+| `check` | Checking an unchanged file in an already verified project |
+| `edit_check` | Checking after a different one-line arithmetic edit to the result each round. The original is restored and checked again outside the timer. |
+| `warm_test` | Default test workflow on restored source with JSON reporting. The harness reports actual cache hits and executions. |
+| `runtime` | Executing each previously compiled release binary on the same input. Includes process launch, numeric input, calculation and one line of output. |
+
+Cold project builds still use the installed toolchains, Scythe's embedded
+runtime objects, Blood's bundled standard library store and OS file caches.
+Scythe checks the whole single file. Blood maintains a persistent project
+store and checks ownership. Their CLI times include those differences.
+These small fixtures cannot establish large-project incremental performance
+or a general language ranking. Look at run-to-run variation and repeat close
+results before interpreting a difference.

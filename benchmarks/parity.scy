@@ -1,0 +1,70 @@
+fn fib(n: int) -> int {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn tenth() -> int {
+    return fib(10)
+}
+
+fn within_limit(n: int) -> bool {
+    return n == 0 || 100 / n >= 2
+}
+
+fn scaled(n: int) -> bool {
+    return n != 0 && 100 / n >= 2
+}
+
+fn steps(n: int) -> int {
+    let count: int = 0
+    for i in 1..=n {
+        if i == 4 { continue }
+        if i > 6 { break }
+        count += i
+    }
+    return count
+}
+
+fn arithmetic(n: int) -> int {
+    if n == 0 { return 100 / n }
+    if n == -1 { return (-9223372036854775807 - 1) / n }
+    if n == -2 { return 100 % (n + 2) }
+    if n == -3 { return (-9223372036854775807 - 1) % (n + 2) }
+    if n == -4 { return 9223372036854775807 - n }
+    if n == -5 { return 9223372036854775807 * n }
+    if n == -9223372036854775807 - 1 { return -n }
+    return n + 1
+}
+
+fn main() {
+    print(arithmetic(read_int()))
+}
+
+test "recursion" {
+    assert tenth() == 55
+}
+
+test "short circuit" {
+    assert within_limit(0)
+    assert !scaled(0)
+    assert scaled(2)
+    assert !within_limit(51)
+}
+
+test "range and control flow" {
+    assert steps(0) == 0
+    assert steps(3) == 6
+    assert steps(10) == 17
+}
+
+test "signs" {
+    let n: int = -7
+    assert n / 3 == -2
+    assert n % 3 == -1
+}
+
+test "strings" {
+    let name = "Scythe 🚀"
+    assert name == "Scythe 🚀"
+    assert name != "Blood"
+}

@@ -12,3 +12,4 @@ overflow-checks = true
 [dependencies]
 serde_json = "1"
 tempfile = "3"
+blake3 = "1"

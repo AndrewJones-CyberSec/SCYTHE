@@ -65,3 +65,23 @@ using it as a comparison. No Scythe speed target follows from those figures.
 [agent instructions]: https://github.com/anomalyco/blood/blob/ff0495dc3c1fca622eb82e8f1429506337dc5e13/AGENTS.md
 [test benchmarks]: https://github.com/anomalyco/blood/blob/ff0495dc3c1fca622eb82e8f1429506337dc5e13/bench/blood-test/README.md
 [profiling guide]: https://github.com/anomalyco/blood/blob/ff0495dc3c1fca622eb82e8f1429506337dc5e13/docs/guide/perf.md
+
+## Executed comparison against Blood 0.0.28
+
+The [paired checks](../benchmarks/README.md) ran the official Linux x86-64
+Blood 0.0.28 binary (de7e0ab5) and ScytheC 0.0.1-dev with Clang 19.1.7.
+This release binary and the source checkout above are separate revisions.
+
+| Same experiment | Scythe | Blood |
+| --- | --- | --- |
+| Paired language tests | 7 passed | 7 passed |
+| Invalid syntax and types | 5 rejected | 5 rejected |
+| Release arithmetic traps | 8 detected | 8 detected |
+| Change a recursive helper | 1 test reran and failed, 4 cached | 1 test reran and failed, 4 cached |
+| Empty test selection | Exit 2 | Exit 2 |
+| Typo, missing parenthesis, transposed comparison | Reaper restored all three and verified execution | Lint refused all three during loading |
+| Redundant integer clone | No clone operation in this subset | Lint removed the clone and tests passed |
+
+The repair experiments target different capabilities. Blood also supports
+ownership checking, packages, property testing, richer data types and service
+substitution that Scythe has yet to implement.

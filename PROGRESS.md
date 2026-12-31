@@ -11,9 +11,17 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
    activate Rust 1.85.1 and Clang 19.1.7. Otherwise see [README](README.md).
 3. Run `cargo test --locked`, then `cargo build --release --locked`. Use
    `target/release/scythe run examples/player_health.scy`.
-4. Next add the interactive examples, measure matched workloads against
-   Blood and improve warm tests with dependency-aware reuse. Finish the
-   [release checks](ROADMAP.md).
+4. Next add the interactive examples, time the matched workloads against
+   Blood and finish the remaining [release checks](ROADMAP.md).
+
+## Incremental tests and navigation
+
+- `cargo test --locked --offline` passed 60 tests. Formatting and Clippy
+  with warnings denied passed. Cache tests cover transitive edits, failures,
+  new effects, corrupted records, cold parity and Reaper bypass.
+- `scythe map`, `inspect`, `callers` and `dependencies` work without linking.
+- `python3 benchmarks/compare.py --verify-only --blood /workspace/.scythe-tools/blood/blood`
+  ran both real compilers. See [the comparison](docs/blood.md).
 
 ## Reaper and reachability checkpoint
 

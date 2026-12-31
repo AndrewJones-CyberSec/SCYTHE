@@ -146,10 +146,11 @@ impl<'a> Parser<'a> {
         let mut functions = Vec::new();
         let mut tests = Vec::new();
         while self.current.kind != Kind::Eof {
+            let start = self.current.span.start;
             if self.eat("fn")? {
-                functions.push(self.function()?);
+                functions.push(self.function(start)?);
             } else if self.eat("test")? {
-                tests.push(self.test()?);
+                tests.push(self.test(start)?);
             } else {
                 return Err(self
                     .expected("a function or test declaration")
@@ -165,7 +166,7 @@ impl<'a> Parser<'a> {
         Ok(Program { functions, tests })
     }
 
-    fn function(&mut self) -> ParseResult<Function> {
+    fn function(&mut self, start: usize) -> ParseResult<Function> {
         let name = self.name("a function name")?;
         self.expect("(")?;
         let mut params = Vec::new();
@@ -185,6 +186,7 @@ impl<'a> Parser<'a> {
         };
         let body = self.block(0)?;
         Ok(Function {
+            span: Span::new(start, self.previous_end),
             name,
             params,
             ret,
@@ -192,7 +194,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn test(&mut self) -> ParseResult<Test> {
+    fn test(&mut self, start: usize) -> ParseResult<Test> {
         if !matches!(self.current.kind, Kind::String(_)) {
             return Err(self.expected("a quoted test name"));
         }
@@ -209,7 +211,11 @@ impl<'a> Parser<'a> {
         }
         let name = Name::new(text, token.span);
         let body = self.block(0)?;
-        Ok(Test { name, body })
+        Ok(Test {
+            name,
+            body,
+            span: Span::new(start, self.previous_end),
+        })
     }
 
     fn block(&mut self, depth: usize) -> ParseResult<Block> {

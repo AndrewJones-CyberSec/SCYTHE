@@ -128,10 +128,11 @@ pub struct Case {
     pub stdout: String,
     pub stderr: String,
     pub coverage: u64,
+    pub cached: bool,
 }
 impl Case {
     pub fn json(&self) -> Value {
-        json!({"name":self.name,"ok":self.status==0,"status":self.status,
+        json!({"name":self.name,"cached":self.cached,"ok":self.status==0,"status":self.status,
             "stdout":self.stdout,"stderr":self.stderr})
     }
 }
@@ -148,15 +149,20 @@ impl TestReport {
     pub fn ok(&self) -> bool {
         !self.cases.is_empty() && self.passed() == self.cases.len()
     }
+    pub fn cached(&self) -> usize {
+        self.cases.iter().filter(|c| c.cached).count()
+    }
     pub fn json(&self) -> Value {
-        json!({"passed":self.passed(),"failed":self.cases.len()-self.passed(),
+        json!({"cached":self.cached(),"executed":self.cases.len()-self.cached(),"passed":self.passed(),"failed":self.cases.len()-self.passed(),
             "tests":self.cases.iter().map(Case::json).collect::<Vec<_>>()})
     }
     pub fn render(&self) -> String {
         use std::fmt::Write;
         let mut text = String::new();
         for case in &self.cases {
-            if case.status == 0 {
+            if case.cached {
+                let _ = writeln!(text, "PASS  {} (cached)", case.name);
+            } else if case.status == 0 {
                 let _ = writeln!(text, "PASS  {}", case.name);
             } else {
                 let _ = writeln!(text, "FAIL  {} (exit {})", case.name, case.status);
@@ -269,6 +275,7 @@ fn run_case(
         stderr.clear();
     }
     Ok(Case {
+        cached: false,
         coverage,
         name: name.into(),
         status,

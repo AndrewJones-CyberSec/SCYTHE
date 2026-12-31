@@ -1,0 +1,37 @@
+namespace twins
+
+priv fn score_after(frames: i64) -> i64 {
+    let x: i64 = 0
+    let y: i64 = 0
+    let vx: i64 = 4
+    let vy: i64 = 0
+    let score: i64 = 0
+    let tick: i64 = 0
+    while tick < frames {
+        x += vx
+        if x == 1024 || x == 0 {
+            vx = -vx
+        }
+        if y == 0 {
+            vy = 24
+        }
+        vy -= 1
+        y += vy
+        score += x + y
+        tick += 1
+    }
+    return score
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let input = std.sys.Stdio.read_all_bytes(64)?.to_str()?
+    let result = score_after(std.num.parse_i64(input.trim())?)
+    std.sys.Stdio.write_out("$result\n")?
+}
+
+test "motion" {
+    assert score_after(0) == 0
+    assert score_after(1) == 27
+    assert score_after(50) == 13882
+    assert score_after(513) == 357142
+}

@@ -1,0 +1,33 @@
+fn score_after(frames: int) -> int {
+    let x: int = 0
+    let y: int = 0
+    let vx: int = 4
+    let vy: int = 0
+    let score: int = 0
+    let tick: int = 0
+    while tick < frames {
+        x += vx
+        if x == 1024 || x == 0 {
+            vx = -vx
+        }
+        if y == 0 {
+            vy = 24
+        }
+        vy -= 1
+        y += vy
+        score += x + y
+        tick += 1
+    }
+    return score
+}
+
+fn main() {
+    print(score_after(read_int()))
+}
+
+test "motion" {
+    assert score_after(0) == 0
+    assert score_after(1) == 27
+    assert score_after(50) == 13882
+    assert score_after(513) == 357142
+}

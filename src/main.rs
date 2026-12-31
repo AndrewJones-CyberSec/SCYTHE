@@ -19,9 +19,14 @@ const HELP: &str = "Scythe — native compiler and test runner
   scythe run FILE.scy                    Compile and run the program
   scythe test FILE.scy                   Run named tests in separate processes
   scythe repair FILE.scy [--apply]       Preview or write a verified correction
+  scythe map FILE.scy                    List functions and tests
+  scythe inspect FILE.scy NAME           Show one definition and its tests
+  scythe callers FILE.scy NAME           Locate direct calls
+  scythe dependencies FILE.scy NAME      Trace the functions a definition uses
   scythe version                         Show the compiler version
 
 Options
+  --clean       Execute all tests and refresh the test cache
   --dry-run     Preview a repair without writing (the default)
   --release     Optimize build, run or test with LLVM -O3
   --json        Return machine-readable results, including errors
@@ -31,8 +36,10 @@ Options
 struct Cli {
     command: String,
     file: String,
+    symbol: Option<String>,
     output: Option<PathBuf>,
     release: bool,
+    clean: bool,
     apply: bool,
     dry_run: bool,
     json: bool,
@@ -78,6 +85,7 @@ impl Cli {
                         self.command = "version".into()
                     }
                     "--json" => {}
+                    "--clean" => self.clean = true,
                     "--apply" => self.apply = true,
                     "--dry-run" => self.dry_run = true,
                     "--release" => self.release = true,
@@ -94,6 +102,12 @@ impl Cli {
                 self.command = arg;
             } else if self.file.is_empty() {
                 self.file = arg;
+            } else if matches!(
+                self.command.as_str(),
+                "inspect" | "callers" | "dependencies"
+            ) && self.symbol.is_none()
+            {
+                self.symbol = Some(arg);
             } else {
                 return Err(format!("unexpected argument '{arg}'"));
             }
@@ -107,6 +121,9 @@ impl Cli {
         if self.apply && self.dry_run {
             return Err("choose either --apply or --dry-run".into());
         }
+        if self.clean && self.command != "test" {
+            return Err("--clean requires scythe test".into());
+        }
         if self.output.is_some() && self.command != "build" {
             return Err("-o is only available for scythe build".into());
         }
@@ -116,7 +133,11 @@ impl Cli {
         match self.command.as_str() {
             "help" | "version" if !self.file.is_empty() => Err("unexpected file argument".into()),
             "help" | "version" => Ok(()),
-            "run" | "build" | "check" | "test" | "repair" => {
+            "inspect" | "callers" | "dependencies" if self.symbol.is_none() => {
+                Err(format!("usage: scythe {} FILE.scy NAME", self.command))
+            }
+            "run" | "build" | "check" | "test" | "repair" | "map" | "inspect" | "callers"
+            | "dependencies" => {
                 if !self.file.ends_with(".scy") {
                     return Err(format!("usage: scythe {} FILE.scy", self.command));
                 }
@@ -196,6 +217,25 @@ impl Cli {
             }
         }
         match self.command.as_str() {
+            "map" | "inspect" | "callers" | "dependencies" => {
+                match scythe::query::query(
+                    &self.command,
+                    &program,
+                    &self.file,
+                    &source,
+                    self.symbol.as_deref(),
+                ) {
+                    Ok((text, doc)) => {
+                        if self.json {
+                            self.report(doc, 0);
+                        } else {
+                            print!("{text}");
+                        }
+                        Ok(0)
+                    }
+                    Err(error) => Ok(self.error(&error, 1)),
+                }
+            }
             "check" => {
                 if self.json {
                     self.report(json!({"diagnostics":[]}), 0)
@@ -236,7 +276,7 @@ impl Cli {
                 }
             }
             "test" => {
-                let report = native::tests(&program, &source, self.release)?;
+                let report = scythe::cache::test(file, program, &source, self.release, self.clean)?;
                 let code = if report.cases.is_empty() {
                     2
                 } else if report.ok() {

@@ -50,3 +50,18 @@ edit tests or write untested changes. Every edited expression must execute in
 a passing test. That verifies execution and the assertions you wrote. It
 cannot prove a change matches your intent. Review the preview and include
 meaningful tests. Only run builds, tests and repairs on trusted code.
+
+## Inspect a program
+
+```sh
+scythe map examples/player_health.scy
+scythe inspect examples/player_health.scy remaining
+scythe callers examples/player_health.scy remaining
+scythe dependencies examples/player_health.scy main --json
+scythe test examples/player_health.scy --clean
+```
+
+Checks and queries require no linker. Tests reuse unchanged, deterministic
+passes. Use `--clean` for a fresh run and `--json` for executed and cached
+counts. The [benchmark harness](benchmarks/README.md) compares the same
+workloads with Blood. See [the findings](docs/blood.md).
