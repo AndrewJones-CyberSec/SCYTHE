@@ -14,7 +14,22 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 pub fn clang() -> OsString {
-    std::env::var_os("SCYTHE_CLANG").unwrap_or_else(|| "clang".into())
+    if let Some(path) = std::env::var_os("SCYTHE_CLANG") {
+        return path;
+    }
+    // A portable Windows installation can keep LLVM-MinGW beside Scythe.
+    // Resolve it from this executable, independent of the source directory.
+    #[cfg(windows)]
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_owned))
+    {
+        let bundled = dir.join("toolchain/bin/clang.exe");
+        if bundled.is_file() {
+            return bundled.into_os_string();
+        }
+    }
+    if cfg!(windows) { "clang.exe" } else { "clang" }.into()
 }
 
 const TEST_DRIVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/test_main.o"));
@@ -41,7 +56,8 @@ impl Binary {
 
     fn link(ir: &str, test_driver: Option<&[u8]>, release: bool) -> io::Result<Self> {
         let work = tempfile::Builder::new().prefix("scythe-").tempdir()?;
-        let path = work.path().join("app");
+        let executable = if cfg!(windows) { "app.exe" } else { "app" };
+        let path = work.path().join(executable);
         fs::write(work.path().join("program.ll"), ir)?;
         fs::write(
             work.path().join("runtime.o"),
@@ -53,7 +69,7 @@ impl Binary {
             "program.ll",
             "runtime.o",
             "-o",
-            "app",
+            executable,
         ]);
         if cfg!(target_os = "linux") {
             // LLVM may lower a floating remainder to fmod/fmodf.
@@ -86,6 +102,16 @@ impl Binary {
             if !info.is_file() || target.canonicalize()? == source_path.canonicalize()? {
                 return Err(io::Error::other(format!(
                     "refusing to overwrite {}",
+                    target.display()
+                )));
+            }
+            #[cfg(windows)]
+            if !target
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            {
+                return Err(io::Error::other(format!(
+                    "refusing to replace a non-executable file {}",
                     target.display()
                 )));
             }

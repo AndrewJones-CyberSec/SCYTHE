@@ -1,0 +1,73 @@
+# Does unrolling the Player loop twice help?
+
+**Keep LLVM's default unrolling policy for now.** In this run, Scythe and
+Blood each compiled one Player update per loop pass. Forcing two updates
+did not give Scythe a consistent speedup.
+
+## Reproduce
+
+From the Scythe repository root on Linux x86-64, use Python 3.11+, GNU
+binutils, Clang 19.1.7 and Blood 0.0.28 on PATH. The optional extra targets
+require an x86-64-v3 capable CPU. Choose an available CPU and a fresh output
+directory outside the checkout.
+
+```sh
+cargo build --locked --release
+taskset -c 2 python3 -B benchmarks/player_unroll.py /tmp/scythe-loop --extra-targets
+grep -B23 -m1 -E 'imul.*0x3e8' /tmp/scythe-loop/player-blood.asm
+objdump -d -M intel --disassemble=main /tmp/scythe-loop/player-base
+objdump -d -M intel --disassemble=main /tmp/scythe-loop/player-u2
+```
+
+The runner stages copies of the original programs, captures the Scythe
+compiler's LLVM and runtime object at the Clang invocation, and relinks
+with only `-mllvm -unroll-count=2` added for the experiment. The Clang
+remark reports which loops unrolled. Blood uses `--release --opt 3` and
+`BLOOD_CPU=generic` for the primary comparison. Output includes assembly,
+binary hashes, input and answer pairs, order, and raw wall times in
+`results.json`. Use `--verify-only` to skip timed blocks.
+
+## Observed code
+
+At revision `497d8ff`, generic Scythe ran one health update, one checked
+score addition, then `dec rax` and `jne` back to the loop head. Blood
+0.0.28 did the same with `dec rdx`. Their loop address ranges here were
+`11b0–11df` and `ca00–ca32`. Blood's default x86-64-v3 and native builds
+also decremented by one. The forced Scythe variant decremented by two,
+with an odd-count exit and two overflow checks. A separate test placing
+`llvm.loop.unroll.count = 2` only on the Player loop generated the same
+binary as the global flag. Each update depends on the previous health,
+limiting how much work the CPU can do in parallel.
+
+## Measurements
+
+The shared Xeon Platinum 8573C cloud host ran these on core 2. Values
+show the median in ms with the first and third quartiles in brackets.
+
+| Program | Scythe default | Scythe forced 2× | Blood | Samples per variant |
+| --- | ---: | ---: | ---: | ---: |
+| Player, generic | 101.90 [95.76–110.94] | 102.40 [100.03–109.18] | 102.45 [99.72–113.88] | 24 |
+| Player, x86-64-v3 | 108.30 [100.93–130.22] | — | 109.18 [102.70–123.40] | 18 |
+| Player, native CPU | 106.58 [102.35–123.69] | — | 107.64 [101.21–119.84] | 18 |
+| Game | 145.70 [131.16–155.20] | 119.56 [105.10–140.04] | — | 18 |
+| Neuron | 179.92 [175.06–188.47] | 183.62 [173.04–191.63] | — | 18 |
+| Physics | 267.04 [252.87–297.65] | 283.06 [267.59–304.47] | — | 18 |
+| Primes | 101.51 [95.83–105.81] | 100.85 [95.93–106.32] | — | 18 |
+
+Every block tried every execution order with the same input. Inputs
+started at the standard benchmark sizes, including 50 million Player
+frames, and increased by 101 between blocks. Each sample includes process
+startup and console I/O. Every answer matched its independent Python
+reference. The default and forced builds separately passed eight
+expected integer traps. Forced unrolling won 10 of 24 Player comparisons
+and grew that binary's text by 48 bytes. Game merits a focused follow-up.
+Physics already unrolled by two by default, and forcing it changed the
+exit code shape and produced a slower median.
+
+[Raw samples](player_unroll_samples.json) come from the exploratory run.
+Windows development was in progress in the checkout. The experiment
+used a fixed compiler executable and verified unchanged fixtures.
+The consolidated runner reproduced all 15 executable hashes and passed
+the same correctness probes. Host contention and wide timing variation
+limit what these numbers can establish. Repeat on an idle host before
+drawing conclusions about close results.

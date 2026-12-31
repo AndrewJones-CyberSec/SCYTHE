@@ -35,3 +35,17 @@ fn changing_damage_changes_result() {
     fs::write(&f.file, source.replace("health, 25", "health, 40")).unwrap();
     assert_eq!(success(f.cli("run", &["--release"])), "60\n");
 }
+
+#[test]
+fn default_output_has_the_native_executable_suffix() {
+    let f = Fixture::new("fn main(){print(3.25)}");
+    let expected = f
+        .dir
+        .join("build")
+        .join(format!("demo{}", std::env::consts::EXE_SUFFIX));
+    for _ in 0..2 {
+        success(f.cli("build", &[]));
+        assert!(expected.is_file());
+        assert_eq!(success(Command::new(&expected).output().unwrap()), "3.25\n");
+    }
+}

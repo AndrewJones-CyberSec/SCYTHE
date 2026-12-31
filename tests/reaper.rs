@@ -174,3 +174,17 @@ fn different_tests_can_exercise_different_edits() {
         .iter()
         .all(|t| t["stderr"] == ""));
 }
+
+#[cfg(any(windows, unix))]
+#[test]
+fn apply_leaves_hard_linked_sources_intact() {
+    let src = include_str!("../examples/broken/field.scy");
+    let f = Fixture::new(src);
+    let other = f.dir.join("linked.scy");
+    fs::hard_link(&f.file, &other).unwrap();
+    let out = f.cli("repair", &["--apply"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("multiple hard links"));
+    assert_eq!(fs::read_to_string(other).unwrap(), src);
+    assert_eq!(fs::read_to_string(f.file).unwrap(), src);
+}

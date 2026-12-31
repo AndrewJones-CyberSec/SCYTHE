@@ -19,6 +19,11 @@ fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| {
+            if cfg!(windows) {
+                return env::var_os("LOCALAPPDATA")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute());
+            }
             env::var_os("HOME")
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute())

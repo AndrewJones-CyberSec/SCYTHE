@@ -373,7 +373,7 @@ WORKLOADS = {
 }
 
 
-def compare(case, projects, tools, runs, runtime_runs):
+def compare(case, projects, tools, runs, runtime_runs, long_runs=0):
     oracle, base, _, edit = WORKLOADS[case]
     samples = {k: {lang: [] for lang in LANGUAGES}
                for k in ["build", "first_test", "check", "edit_check", "warm_test", "runtime"]}
@@ -409,9 +409,27 @@ def compare(case, projects, tools, runs, runtime_runs):
         for lang in (LANGUAGES if index % 2 == 0 else LANGUAGES[::-1]):
             samples["runtime"][lang].append(projects[lang].run(n, expected))
 
+    long_inputs = []
+    if long_runs:
+        # Keep both orders at each size. Compute reference answers outside
+        # timing even when the sieve itself takes appreciable time.
+        samples["long_runtime"] = {lang: [] for lang in LANGUAGES}
+        for pair in range(long_runs // 2):
+            n = 10 * base + pair * 101
+            expected = oracle(n)
+            for order in (LANGUAGES, LANGUAGES[::-1]):
+                long_inputs.append([n, expected])
+                for lang in order:
+                    samples["long_runtime"][lang].append(projects[lang].run(n, expected))
+
     medians = {metric: {lang: statistics.median(times) / 1e6 for lang, times in rows.items()}
                for metric, rows in samples.items()}
-    return {"inputs_and_outputs": inputs, "samples_ns": samples, "median_ms": medians,
+    ranges = {
+        metric: {lang: [min(times) / 1e6, max(times) / 1e6] for lang, times in rows.items()}
+        for metric, rows in samples.items()
+    }
+    return {"inputs_and_outputs": inputs, "long_inputs_and_outputs": long_inputs,
+            "samples_ns": samples, "median_ms": medians, "range_ms": ranges,
             "warm_test_counts": tests}
 
 
@@ -477,6 +495,7 @@ def main():
     parser.add_argument("--clang", default="clang")
     parser.add_argument("--runs", type=int, default=6, help="even paired sample count (at least six)")
     parser.add_argument("--runtime-runs", type=int, help="optional larger sample count for binaries")
+    parser.add_argument("--long-runs", default=0, type=int, help="additional runs with 10x input")
     parser.add_argument("--verify-only", action="store_true")
     parser.add_argument("--json", action="store_true", help="print all samples as JSON")
     args = parser.parse_args()
@@ -486,15 +505,18 @@ def main():
         args.runtime_runs = args.runs
     if args.runtime_runs < args.runs or args.runtime_runs % 2:
         parser.error("--runtime-runs must be even and at least --runs")
+    if args.long_runs and (args.long_runs < 6 or args.long_runs % 2):
+        parser.error("--long-runs must be even and at least six or zero")
     tools = {key: executable(getattr(args, key)) for key in (*LANGUAGES, "clang")}
     report = metadata(tools)
     with tempfile.TemporaryDirectory(prefix="scythe-pairs-") as work:
         projects, report["verified"] = verify(Path(work), tools)
         if not args.verify_only:
-            report["measurements"] = {
-                case: compare(case, projects[case], tools, args.runs, args.runtime_runs)
-                for case in WORKLOADS
-            }
+            report["measurements"] = {}
+            for case in WORKLOADS:
+                print(f"Timing {case}...", file=sys.stderr, flush=True)
+                report["measurements"][case] = compare(
+                    case, projects[case], tools, args.runs, args.runtime_runs, args.long_runs)
     require(digests(tools) == report["sha256"], "a tool or fixture changed during comparison")
     if args.json:
         print(json.dumps(report, indent=2))
@@ -513,8 +535,10 @@ def main():
     for case, values in report.get("measurements", {}).items():
         print(f"\n{case:<16} {'Scythe (ms)':>14} {'Blood (ms)':>14}  pairs")
         for name, times in values["median_ms"].items():
+            bounds = values["range_ms"][name]
+            spread = ", ".join(f"{lang} {lo:.3f}–{hi:.3f}" for lang, (lo, hi) in bounds.items())
             print(f"{name:<16} {times['scythe']:14.3f} {times['blood']:14.3f}"
-                  f" {len(values['samples_ns'][name]['blood']):>6}")
+                  f" {len(values['samples_ns'][name]['blood']):>6}  [{spread}]")
         for lang, counts in values["warm_test_counts"].items():
             print(f"  {lang} timed tests ran {sum(r['executed'] for r in counts)}, "
                   f"cached {sum(r['cached'] for r in counts)}")

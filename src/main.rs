@@ -251,6 +251,14 @@ impl Cli {
                     fs::create_dir_all("build")?;
                     Path::new("build").join(file.file_stem().unwrap())
                 };
+                #[cfg(windows)]
+                let target = if self.output.is_none() || target.extension().is_none() {
+                    let mut name = target.into_os_string();
+                    name.push(".exe");
+                    PathBuf::from(name)
+                } else {
+                    target
+                };
                 Binary::compile(&program, &source, false, self.release)?.install(&target, file)?;
                 if self.json {
                     self.report(json!({"output":target}), 0)

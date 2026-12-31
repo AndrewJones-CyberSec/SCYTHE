@@ -265,13 +265,27 @@ fn replace_if_unchanged(path: &Path, source: &str, candidate: &str) -> io::Resul
         ));
     }
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.nlink() != 1 {
-            return Err(io::Error::other(
-                "Reaper will not replace a file with multiple hard links.",
-            ));
+    let single_link = std::os::unix::fs::MetadataExt::nlink(&meta) == 1;
+    #[cfg(windows)]
+    let single_link = {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+        let file = fs::File::open(path)?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: file owns the live handle for the duration of the call.
+        // info is a valid writable structure and its pointer is not retained.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
         }
+        info.nNumberOfLinks == 1
+    };
+    #[cfg(any(unix, windows))]
+    if !single_link {
+        return Err(io::Error::other(
+            "Reaper will not replace a file with multiple hard links.",
+        ));
     }
     let parent = path
         .parent()

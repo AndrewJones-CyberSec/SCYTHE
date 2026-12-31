@@ -8,6 +8,21 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+
+// Keep redirected output byte-for-byte identical across hosts. Windows
+// consoles still get the CRT's normal cursor handling for interactive play.
+__attribute__((constructor)) static void configure_streams(void) {
+    int out = _fileno(stdout), err = _fileno(stderr);
+    if (out >= 0 && !_isatty(out)) _setmode(out, _O_BINARY);
+    if (err >= 0 && !_isatty(err)) _setmode(err, _O_BINARY);
+}
+#endif
+
 static _Noreturn void fail(const char *message, int64_t line) {
     fflush(stdout);
     if (line > 0)
@@ -117,9 +132,17 @@ int64_t sc_random(int64_t upper) {
     static uint64_t state;
     static int initialized;
     if (!initialized) {
+#ifdef _WIN32
+        // Mix a high-resolution clock and process ID so simultaneous runs
+        // do not repeat a sequence from a low-resolution wall clock.
+        LARGE_INTEGER counter;
+        QueryPerformanceCounter(&counter);
+        state = (uint64_t)counter.QuadPart ^ ((uint64_t)GetCurrentProcessId() << 32);
+#else
         struct timespec ts = {0};
         timespec_get(&ts, TIME_UTC);
         state = (uint64_t)ts.tv_sec ^ ((uint64_t)ts.tv_nsec << 32);
+#endif
         initialized = 1;
     }
     const uint64_t bound = (uint64_t)upper;

@@ -124,7 +124,9 @@ a Scythe message. A recursive debug build on Linux gave status 139.
 `scythe run` propagates the program's exit status. Linux exposes the low
 eight bits, so a program can also exit 1 or 2 intentionally. On Unix a
 signal maps to 128 plus the signal number. In JSON, `status` on a run means
-the child ran. A numeric status alone cannot distinguish a signal from an
+the child ran. On Windows the JSON status retains the signed 32-bit child code, while the
+CLI exit code uses the low eight bits. A numeric status alone cannot
+distinguish a signal from an
 explicit return of the same value.
 
 A successful `repair` can mean no edit, a preview without tests, or a

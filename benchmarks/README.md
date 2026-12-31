@@ -10,7 +10,7 @@ packages and installs nothing.
 cargo build --release --locked
 python3 benchmarks/compare.py --verify-only
 python3 benchmarks/compare.py --runs 6
-python3 benchmarks/compare.py --runs 6 --runtime-runs 24 --json > /tmp/scythe-vs-blood.json
+python3 benchmarks/compare.py --runs 6 --runtime-runs 24 --long-runs 6 --json > /tmp/scythe-vs-blood.json
 ```
 
 Use `--blood PATH`, `--clang PATH` or `--scythe PATH` to select tools. The default
@@ -88,8 +88,9 @@ binary hashes, host CPU, inputs, expected answers, test counts and raw samples.
 
 ## Reading the table
 
-Each row is a wall-clock median in milliseconds. Use `--runtime-runs` to collect
-more execution samples without extra cold builds. Order alternates between
+Each row shows a wall-clock median in milliseconds and the range of samples. Use `--runtime-runs` to collect
+more execution samples without extra cold builds. Add `--long-runs 6` for a second series at ten
+times the base input size, with alternating order and fresh reference checks. Order alternates between
 Scythe first and Blood first. Every compiler command starts a new process.
 Source staging, cleanup and Python reference calculations stay outside the
 timer. Any unexpected status, missing test or wrong answer aborts the run.
@@ -102,6 +103,9 @@ timer. Any unexpected status, missing test or wrong answer aborts the run.
 | `edit_check` | Checking after a different one-line arithmetic edit to the result each round. The original is restored and checked again outside the timer. |
 | `warm_test` | Default test workflow on restored source with JSON reporting. The harness reports actual cache hits and executions. |
 | `runtime` | Executing each previously compiled release binary on the same input. Includes process launch, numeric input, calculation and one line of output. |
+
+The optional `long_runtime` metric covers the same execution steps as
+`runtime`. The JSON includes both input series, ranges and raw nanoseconds.
 
 Cold project builds still use the installed toolchains, Scythe's embedded
 runtime objects, Blood's bundled standard library store and OS file caches.
@@ -133,3 +137,8 @@ contraction and fast math disabled. It tests 18 operations at each of two
 widths over 1,284 input pairs in both profiles. Compare finite results at
 the bit level, including negative zero, and require canonical `nan` output
 for NaN. Use `--emit inputs`, `--emit scythe` or `--emit c` to replay.
+
+## Player loop investigation
+
+See [the disassembly and controlled trial](PLAYER_UNROLL.md) for the
+one-update and two-update variants, balanced trial order and raw samples.

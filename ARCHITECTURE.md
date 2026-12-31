@@ -19,6 +19,17 @@ byte ranges into one input file. Line and column numbers start at one.
 5. Source diagnostics supply precise edits to Reaper. Corrections must be
    validated in isolation before an explicit write. See [ROADMAP.md](ROADMAP.md).
 
+## Native hosts
+
+The Cargo build script embeds runtime objects for its target. Linux uses
+ELF. Windows x64 uses COFF and writes a PE executable with an explicit
+`.exe` suffix. The portable Windows build looks for LLVM-MinGW relative
+to its own executable. `SCYTHE_CLANG` overrides discovery. The Windows
+runtime preserves LF in redirected output and seeds game randomness from
+a high-resolution counter and process identity. On both platforms Reaper
+checks the hard-link count before replacing a file. The Windows check uses
+a single call to the OS on a live file handle. See [Windows](docs/windows.md).
+
 ## Performance and boundaries
 
 Native integers and booleans lower to i64 and i1. Locals use function-entry
@@ -89,7 +100,8 @@ randomness or stdin anywhere in the call graph always execute.
 
 For each canonical source path and build mode the driver keeps one
 checksummed list of successful keys under `$XDG_CACHE_HOME/scythe/tests-v1`
-(or `~/.cache/scythe/tests-v1`). Only missed tests enter code generation.
+(otherwise `~/.cache/scythe/tests-v1` on Linux or
+`%LOCALAPPDATA%\scythe\tests-v1` on Windows). Only missed tests enter code generation.
 A corrupt or unavailable snapshot triggers fresh execution. This is trusted
 local data. Use `scythe test FILE.scy --clean` after external toolchain changes,
 especially changes behind a wrapper, OS libraries or resource limits.

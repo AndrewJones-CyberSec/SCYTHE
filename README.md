@@ -4,7 +4,18 @@ Scythe is an experimental compiled language for AI and game development.
 The `dev` branch builds a native single-file compiler, ScytheC 0.0.1-dev.
 This is early development software.
 
-## First run
+## Windows x64
+
+Use the [Windows guide](docs/windows.md) for a portable build, toolchain
+setup and verification. In PowerShell inside the extracted folder, run
+
+```powershell
+.\scythe.exe run examples\jump.scy
+.\scythe.exe test examples\player.scy --clean
+.\scythe.exe run examples\rpg.scy
+```
+
+## Linux x64
 
 Use 64-bit Linux with Rust 1.85+, Cargo, a host C compiler, development
 headers, a linker and Clang 16+. The tested tools are Rust 1.85.1, GCC 14.2
@@ -118,8 +129,8 @@ scythe run examples/rpg.scy
 The compiler supports one source file at a time, checked signed integers,
 native `f32` and `float` (`f64`), booleans, literal strings, flat structs and
 explicit mutable arguments. There are no modules, arrays, package registry
-or general ownership checker. Only Linux x86-64
-has been verified. Executables require the host C runtime. Invalid numeric
+or general ownership checker. Linux x86-64 was tested directly. Windows x64
+executables were tested under Wine 10. A Windows host check remains open. Executables require the host C runtime. Invalid numeric
 input and integer overflow stop the program. Floating-point arithmetic
 follows IEEE 754 and can produce infinity or NaN. Runtime testing is process
 isolation for failures, not a security sandbox. Use the

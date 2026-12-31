@@ -11,8 +11,28 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
    activate Rust 1.85.1 and Clang 19.1.7. Otherwise see [README](README.md).
 3. Run `cargo test --locked`, then `cargo build --release --locked`. Use
    `target/release/scythe run examples/player_health.scy`.
-4. Next finish Windows verification and time the expanded
-   [paired workloads](benchmarks/README.md) against Blood.
+4. Run the final paired timings including long inputs. Test the [Windows
+   guide](docs/windows.md) on a native Windows x64 system when available.
+   Continue in [roadmap order](ROADMAP.md).
+
+## Windows and Player performance
+
+- The official Windows GNU Rust target, a local MinGW cross compiler, Wine 10
+  and Windows LLVM-MinGW are present on this cloud instance. The default
+  setup draft covers Linux. See [reproduction steps](docs/windows.md).
+  The standalone compiler built all eleven examples in a path with spaces.
+  The RPG reached KEEPER OF THE TIDE. The field repair preview was verified.
+  Windows installations require the matching GNU-target Clang configuration
+  files. Omitting those from a portable copy broke linker discovery.
+- Linux `cargo test --offline --locked` and the `--release` run passed 105
+  tests each. Clippy passed for both target triples. GNU Windows testing
+  passed 104 release tests under Wine. The Unix symlink test is platform-specific.
+  No native Windows machine or MSVC test was available.
+- The [Player investigation](benchmarks/PLAYER_UNROLL.md) found one update
+  per pass in both compilers. Forcing two updates won 10/24 Player pairs
+  and gave mixed results elsewhere. Preserve the current safety checks and
+  LLVM defaults. The next performance question is why the game loop improved
+  with forced unrolling while the physics loop slowed down.
 
 ## Float checkpoint after the guidance merge
 

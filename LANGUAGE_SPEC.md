@@ -146,7 +146,7 @@ including indirectly in an expression. Save a value to a local first.
 | `int(x)`, `float(x)`, `f32(x)`, `f64(x)` | Convert a number explicitly as described above |
 | `random(upper)` | Return a game random integer in `0..upper`. Trap if upper is nonpositive |
 
-The initial host is 64-bit Linux. Integer exit codes are subject to host
+The current hosts are Linux x64 and experimental Windows x64. Integer exit codes are subject to host
 limits. Traps write to standard error and exit with status 1. See
 [docs/errors.md](docs/errors.md) for source diagnostic IDs, runtime messages,
 exit behavior and selected limits.
