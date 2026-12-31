@@ -1,0 +1,58 @@
+// Positions are in metres. Scythe uses 64-bit floats by default.
+struct Runner {
+    x: float
+    y: float
+    speed: float
+    lift: float
+}
+
+fn step(mut runner: Runner, seconds: float) {
+    let gravity = 8.0
+    runner.x += runner.speed * seconds
+    runner.y += runner.lift * seconds - 0.5 * gravity * seconds * seconds
+    runner.lift -= gravity * seconds
+    if runner.y <= 0.0 {
+        runner.y = 0.0
+        runner.lift = 0.0
+    }
+}
+
+fn start() -> Runner {
+    return Runner { x: 0.0, y: 0.0, speed: 3.0, lift: 8.0 }
+}
+
+fn main() {
+    let runner = start()
+    print("Height every quarter second")
+    for frame in 1..=8 {
+        step(mut runner, 0.25)
+        print(runner.y)
+    }
+    print("Distance travelled")
+    print(runner.x)
+}
+
+test "the runner reaches four metres after a second" {
+    let runner = start()
+    step(mut runner, 1.0)
+    assert runner.y == 4.0
+    assert runner.lift == 0.0
+}
+
+test "sixty small steps agree with one big step" {
+    let runner = start()
+    for frame in 0..60 {
+        step(mut runner, 1.0 / 60.0)
+    }
+    // 1/60 cannot be represented exactly. Allow a small rounding error.
+    assert abs(runner.x - 3.0) < 1e-10
+    assert abs(runner.y - 4.0) < 1e-10
+}
+
+test "the runner lands and stays above ground" {
+    let runner = start()
+    step(mut runner, 2.0)
+    step(mut runner, 0.25)
+    assert runner.y == 0.0
+    assert runner.lift == 0.0
+}

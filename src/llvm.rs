@@ -11,15 +11,27 @@ use std::fmt::{self, Arguments, Write};
 const PRELUDE: &str = r#"source_filename = "scythe"
 
 declare void @sc_print_int(i64)
+declare void @sc_print_f32(float)
+declare void @sc_print_f64(double)
 declare void @sc_print_bool(i64)
 declare void @sc_print_str(ptr)
 declare i64 @sc_read_int()
+declare double @sc_read_float()
 declare i64 @sc_random(i64)
 declare i64 @llvm.smin.i64(i64, i64)
 declare i64 @llvm.smax.i64(i64, i64)
+declare float @llvm.minnum.f32(float, float)
+declare double @llvm.minnum.f64(double, double)
+declare float @llvm.maxnum.f32(float, float)
+declare double @llvm.maxnum.f64(double, double)
+declare float @llvm.fabs.f32(float)
+declare double @llvm.fabs.f64(double)
+declare float @llvm.sqrt.f32(float)
+declare double @llvm.sqrt.f64(double)
 declare i64 @sc_equal(ptr, ptr)
 declare void @sc_assert(i64, i64) cold
 declare void @sc_overflow(i64) cold noreturn
+declare void @sc_invalid_int(i64) cold noreturn
 declare i64 @sc_div(i64, i64, i64) cold
 declare i64 @sc_rem(i64, i64, i64) cold
 
@@ -34,12 +46,28 @@ impl fmt::Display for IrType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             Type::Int => f.write_str("i64"),
+            Type::F32 => f.write_str("float"),
+            Type::F64 => f.write_str("double"),
             Type::Bool => f.write_str("i1"),
             Type::Str => f.write_str("ptr"),
             Type::Void => f.write_str("void"),
             Type::Struct(index) => write!(f, "%s{index}"),
         }
     }
+}
+
+fn float_suffix(t: Type) -> &'static str {
+    match t {
+        Type::F32 => "f32",
+        Type::F64 => "f64",
+        _ => unreachable!("expected a floating-point type"),
+    }
+}
+
+// LLVM's hexadecimal float spelling uses binary64 bits even for a float.
+// Widening the already rounded f32 is exact, including subnormals and -0.
+fn float_literal(n: f64) -> String {
+    format!("0x{:016X}", n.to_bits())
 }
 
 pub fn emit(program: &Program, source: &str, tests: bool) -> String {
@@ -427,6 +455,8 @@ impl<'a> Procedure<'a> {
     fn expr(&mut self, e: &Expr) -> String {
         let result = match &e.kind {
             ExprKind::Int(n) => n.to_string(),
+            ExprKind::F32(n) => float_literal(f64::from(*n)),
+            ExprKind::F64(n) => float_literal(*n),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Str(s) => self.strings.intern(s),
             ExprKind::Var(v) => self.value(format_args!("load {}, ptr %v{}", IrType(e.ty), v.id)),
@@ -462,11 +492,14 @@ impl<'a> Procedure<'a> {
                     ))
                 }
             }
-            ExprKind::Call(name, args) => self.call(&name.text, args, e.ty),
+            ExprKind::Call(name, args) => self.call(name, args, e.ty),
             ExprKind::Unary(op, arg) => {
                 let val = self.expr(arg);
                 match op {
                     Unary::Not => self.value(format_args!("xor i1 {val}, true")),
+                    Unary::Neg if arg.ty.is_float() => {
+                        self.value(format_args!("fneg {} {val}", IrType(arg.ty)))
+                    }
                     Unary::Neg => self.arithmetic("ssub", "0", &val, self.lines.line(e.span.start)),
                 }
             }
@@ -520,6 +553,24 @@ impl<'a> Procedure<'a> {
 
     fn binary(&mut self, op: Binary, t: Type, lhs: &str, rhs: &str, span: Span) -> String {
         use Binary::*;
+        if t.is_float() {
+            // No fast-math flags. NaN compares unequal even to itself.
+            let instruction = match op {
+                Add => "fadd",
+                Sub => "fsub",
+                Mul => "fmul",
+                Div => "fdiv",
+                Rem => "frem",
+                Eq => "fcmp oeq",
+                Ne => "fcmp une",
+                Lt => "fcmp olt",
+                Le => "fcmp ole",
+                Gt => "fcmp ogt",
+                Ge => "fcmp oge",
+                And | Or => unreachable!("logical operators require booleans"),
+            };
+            return self.value(format_args!("{instruction} {} {lhs}, {rhs}", IrType(t)));
+        }
         let predicate = match op {
             And | Or => unreachable!("short-circuit operands require branches"),
             Add | Sub | Mul => {
@@ -573,7 +624,85 @@ impl<'a> Procedure<'a> {
         self.value(format_args!("s{op} i64 {a}, {b}"))
     }
 
-    fn call(&mut self, name: &str, args: &[Expr], ret: Type) -> String {
+    fn convert(&mut self, arg: &Expr, target: Type, span: Span) -> String {
+        let value = self.expr(arg);
+        if arg.ty == target {
+            return value;
+        }
+        let from = IrType(arg.ty);
+        let operation = match (arg.ty, target) {
+            (Type::Int, Type::F32 | Type::F64) => "sitofp",
+            (Type::F32, Type::F64) => "fpext",
+            (Type::F64, Type::F32) => "fptrunc",
+            (Type::F32 | Type::F64, Type::Int) => {
+                // fptosi produces poison on non-finite or out-of-range input.
+                // Both widths represent ±2^63 exactly, unlike i64::MAX. Use
+                // unordered comparisons so NaN also goes to the failure block.
+                let low = self.value(format_args!("fcmp ult {from} {value}, 0xC3E0000000000000"));
+                let high = self.value(format_args!("fcmp uge {from} {value}, 0x43E0000000000000"));
+                let invalid = self.value(format_args!("or i1 {low}, {high}"));
+                let line = self.lines.line(span.start);
+                self.trap_if(&invalid, format_args!("void @sc_invalid_int(i64 {line})"));
+                "fptosi"
+            }
+            _ => unreachable!("checked numeric conversion"),
+        };
+        self.value(format_args!(
+            "{operation} {from} {value} to {}",
+            IrType(target)
+        ))
+    }
+
+    fn float_unary(&mut self, name: &str, arg: &Expr) -> String {
+        let value = self.expr(arg);
+        let t = IrType(arg.ty);
+        if name == "is_nan" {
+            return self.value(format_args!("fcmp uno {t} {value}, {value}"));
+        }
+        let intrinsic = if name == "sqrt" { "sqrt" } else { "fabs" };
+        let result = self.value(format_args!(
+            "call {t} @llvm.{intrinsic}.{}({t} {value})",
+            float_suffix(arg.ty)
+        ));
+        if name == "is_finite" {
+            // abs(x) < +infinity excludes either infinity and every NaN.
+            self.value(format_args!("fcmp olt {t} {result}, 0x7FF0000000000000"))
+        } else {
+            result
+        }
+    }
+
+    fn float_extreme(&mut self, name: &str, args: &[Expr], t: Type) -> String {
+        let a = self.expr(&args[0]);
+        let b = self.expr(&args[1]);
+        let ty = IrType(t);
+        let suffix = float_suffix(t);
+        // minnum/maxnum select the numeric operand when the other is NaN.
+        // They leave signed-zero ties unspecified. Equal nonzero operands have
+        // identical bits, so the same operation handles all ordered ties.
+        let numeric = self.value(format_args!(
+            "call {ty} @llvm.{name}num.{suffix}({ty} {a}, {ty} {b})"
+        ));
+        let equal = self.value(format_args!("fcmp oeq {ty} {a}, {b}"));
+        let bits = if t == Type::F32 { "i32" } else { "i64" };
+        let left = self.value(format_args!("bitcast {ty} {a} to {bits}"));
+        let right = self.value(format_args!("bitcast {ty} {b} to {bits}"));
+        let sign = if name == "min" { "or" } else { "and" };
+        let tie = self.value(format_args!("{sign} {bits} {left}, {right}"));
+        let tied = self.value(format_args!("bitcast {bits} {tie} to {ty}"));
+        self.value(format_args!(
+            "select i1 {equal}, {ty} {tied}, {ty} {numeric}"
+        ))
+    }
+
+    fn call(&mut self, callee: &Name, args: &[Expr], ret: Type) -> String {
+        let name = callee.text.as_str();
+        match name {
+            "int" | "float" | "f32" | "f64" => return self.convert(&args[0], ret, callee.span),
+            "sqrt" | "abs" | "is_finite" | "is_nan" => return self.float_unary(name, &args[0]),
+            "min" | "max" if ret.is_float() => return self.float_extreme(name, args, ret),
+            _ => {}
+        }
         // Materialize operands left-to-right, including calls with side effects.
         let mut arguments = String::new();
         for (index, arg) in args.iter().enumerate() {
@@ -591,9 +720,10 @@ impl<'a> Procedure<'a> {
             }
         }
         let symbol = match name {
+            "print" if args[0].ty.is_float() => format!("sc_print_{}", float_suffix(args[0].ty)),
             "print" => format!("sc_print_{}", args[0].ty),
             "min" | "max" => format!("llvm.s{name}.i64"),
-            "random" | "read_int" => format!("sc_{name}"),
+            "random" | "read_int" | "read_float" => format!("sc_{name}"),
             _ => format!("sc_fn_{name}"),
         };
         if ret == Type::Void {
@@ -638,6 +768,32 @@ mod tests {
         assert_eq!(inferred, explicit);
         assert!(inferred.contains("call {i64, i1} @llvm.sadd.with.overflow.i64"));
         assert!(inferred.contains("call void @sc_print_int(i64"));
+    }
+
+    #[test]
+    fn float_literals_are_exact_and_fast_math_is_off() {
+        let ir = compile(
+            "fn main() { print(0.1 + read_float()); print(-0.1f32 * f32(read_float())) }",
+            false,
+        );
+        assert!(ir.contains("fadd double 0x3FB999999999999A,"));
+        assert!(ir.contains("fneg float 0x3FB99999A0000000"));
+        assert!(ir.contains("fmul float "));
+        assert!(!ir.contains(" fast "));
+    }
+
+    #[test]
+    fn float_to_int_checks_nan_and_both_bounds_before_fptosi() {
+        for (argument, ty) in [("read_float()", "double"), ("f32(read_float())", "float")] {
+            let ir = compile(&format!("fn main() {{ print(int({argument})) }}"), false);
+            let (guard, _) = ir.split_once(&format!("fptosi {ty} ")).unwrap();
+            let (bounds, branch) = guard.split_once("br i1 ").unwrap();
+            assert!(bounds.contains(&format!("fcmp ult {ty} ")));
+            assert!(bounds.contains("0xC3E0000000000000"));
+            assert!(bounds.contains(&format!("fcmp uge {ty} ")));
+            assert!(bounds.contains("0x43E0000000000000"));
+            assert!(branch.contains("call void @sc_invalid_int(i64 1)\n  unreachable"));
+        }
     }
 
     #[test]

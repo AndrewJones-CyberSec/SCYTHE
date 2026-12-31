@@ -10,6 +10,7 @@ from pathlib import Path
 import platform
 import shutil
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -48,11 +49,15 @@ def fixture(case, language):
 
 
 def validate_fixture(case):
-    """Only main (I/O), namespace, visibility and the i64 spelling may differ."""
+    """Allow differences in main (I/O), visibility and names of built-in types/functions."""
     def normalized(source):
         head, tail = source.replace("pub fn main()", "fn main()").split("fn main()")
         tests = tail[tail.index('test "'):]
         body = head.removeprefix("namespace twins\n\n").replace("priv fn ", "fn ") + tests
+        if case == "physics":
+            body = body.replace("std.f64.", "")
+        elif case == "neuron":
+            body = body.replace("std.f32.", "")
         return body.replace("priv struct ", "struct ").replace("i64", "int")
 
     a, b = (normalized(fixture(case, lang)) for lang in LANGUAGES)
@@ -100,8 +105,11 @@ class Project:
                 f"{self.lang} input {n} expected {expected}, got {proc.stdout!r} {proc.stderr!r}")
         return elapsed
 
-    def tests(self, passed, failed=0):
-        proc, elapsed = self.call("test", "--json", status=int(failed != 0))
+    def tests(self, passed, failed=0, *, release=False):
+        options = ["--release"] if release else []
+        if release and self.lang == "blood":
+            options += ["--engine", "native"]
+        proc, elapsed = self.call("test", "--json", *options, status=int(failed != 0))
         result = json.loads(proc.stdout)
         require((result["passed"], result["failed"]) == (passed, failed),
                 f"{self.lang} test verdict mismatch: {result}")
@@ -118,7 +126,7 @@ class Project:
         return {"executed": ran, "cached": cached, "passed": passed, "failed": failed}, elapsed
 
 
-def repair(project, name, malformed):
+def repair(project, name, malformed, test_count=5):
     """Exercise the appropriate tool on the same error in both languages."""
     if name in ("type", "ambiguous"):
         if project.lang == "scythe":
@@ -131,22 +139,25 @@ def repair(project, name, malformed):
     if project.lang == "scythe":
         proc, _ = project.call("repair", "--apply", "--json")
         result = json.loads(proc.stdout)
-        require(result["applied"] and result["verified"] and result["verification"]["passed"] == 5,
+        require(result["applied"] and result["verified"] and
+                result["verification"]["passed"] == test_count,
                 f"Reaper did not verify the {name} correction")
-        covering_test = "short circuit" if name == "operator" else "recursion"
+        coverage = {"operator": "short circuit", "field_typo": "health and score"}
+        covering_test = coverage.get(name, "recursion")
         require(len(result["edits"]) == 1 and covering_test in result["edits"][0]["exercised_by"],
                 f"Missing test coverage for {name}")
     else:
-        # Lint fixes operate on checked code. Record a load refusal separately.
+        # Lint fixes operate on checked code. Record which phase refused malformed input.
         proc, _ = project.call("lint", "--fix", project.file.name, "--json", status=None)
-        if proc.returncode == 1 and json.loads(proc.stdout).get("stage") == "load":
+        stage = json.loads(proc.stdout).get("stage")
+        if proc.returncode == 1 and stage in ("load", "check"):
             require(project.file.read_text(encoding="utf-8") == malformed,
                     "lint wrote a change despite refusing input")
-            return "refused during load"
+            return f"refused during {stage}"
         require(proc.returncode == 0, f"unexpected lint error: {proc.stdout!r}")
     require(project.file.read_text(encoding="utf-8") == project.initial,
             f"{project.lang} did not restore the original after {name}")
-    project.tests(5)
+    project.tests(test_count)
     return "restored and retested"
 
 
@@ -159,12 +170,24 @@ def rejection(project, name, malformed):
     return finding.splitlines()[0] if isinstance(finding, str) else finding["code"]
 
 
+def rejected_variants(project, variants):
+    """Apply one defect at a time and restore the original for the next check."""
+    rejected = {}
+    for name, correct, broken in variants:
+        require(project.initial.count(correct) == 1, f"could not inject {name} error")
+        rejected[name] = rejection(project, name, project.initial.replace(correct, broken))
+    project.write(project.initial)
+    project.call("check")
+    return rejected
+
+
 def verify_player(project):
-    """Each defect starts from a valid pair of distinct, independently mutable players."""
     call = "hit(mut player, mut rival, 7)"
     fields = 'name: "Andrew", health: 100, score: 0'
-    rejected = {}
-    for name, correct, broken in [
+    malformed = project.initial.replace("return player.health", "return player.healht")
+    field_error = rejection(project, "field_typo", malformed)
+    correction = repair(project, "field_typo", malformed, test_count=1)
+    rejected = rejected_variants(project, [
         ("missing_mut", call, "hit(player, mut rival, 7)"),
         ("aliased_mut", call, "hit(mut player, mut player, 7)"),
         ("write_readonly", "return player.health", "player.health = 50\n    return player.health"),
@@ -172,12 +195,61 @@ def verify_player(project):
         ("field_type", "player.health = 100", "player.health = false"),
         ("missing_field", fields, 'name: "Andrew", health: 100'),
         ("duplicate_field", fields, fields + ", health: 90"),
-    ]:
-        require(project.initial.count(correct) == 1, f"could not inject {name} error")
-        rejected[name] = rejection(project, name, project.initial.replace(correct, broken))
+    ])
+    rejected["field_typo"] = field_error
+    return {"rejected": rejected, "repairs": {"field_typo": correction}}
+
+
+def conversion_probes(project):
+    """Exercise the two distinct float-to-integer policies outside the timed programs."""
+    # Inject cases into flight. Both entry points already convert the result to an integer.
+    cases = [
+        ("fraction", "-3.75", -3, False),
+        ("minimum", "-9223372036854775808.0", -(2**63), False),
+        ("too_large", "9223372036854775808.0", 2**63 - 1, True),
+        ("nan", "0.0 / 0.0", 0, True),
+        ("positive_infinity", "1.0 / 0.0", 2**63 - 1, True),
+        ("negative_infinity", "-1.0 / 0.0", -(2**63), True),
+    ]
+    branches = [f"    if frames == {i} {{ return {expr} }}\n"
+                for i, (_, expr, _, _) in enumerate(cases)]
+    project.write(project.initial.replace("{\n", "{\n" + "".join(branches), 1))
+    probe = project.root / "conversion"
+    project.call("build", "--release", "-o", probe.name)
+    answers = {}
+    for i, (name, _, expected, out_of_range) in enumerate(cases):
+        trap = out_of_range and project.lang == "scythe"
+        proc, _ = invoke([probe], project.root, project.env, stdin=f"{i}\n".encode(),
+                         status=1 if trap else 0)
+        if trap:
+            require(b"float" in proc.stderr and not proc.stdout, f"missing trap for {name}")
+            answers[name] = "trap"
+        else:
+            require(proc.stdout == f"{expected}\n".encode() and not proc.stderr,
+                    f"{project.lang} {name} conversion returned {proc.stdout!r}")
+            answers[name] = expected
     project.write(project.initial)
-    project.call("check")
-    return rejected
+    return answers
+
+
+def verify_floats(case, project):
+    results = {"release_tests": project.tests(1, release=True)[0]}
+    if case == "physics":
+        results["conversions"] = conversion_probes(project)
+        step = "velocity = velocity - 0.125"
+        variants = [
+            ("mixed_int", step, "velocity = velocity - frame"),
+            ("mixed_width", step, step + "f32"),
+            ("non_boolean_condition", "if height <= 0.0", "if height"),
+            ("literal_overflow", "let velocity: f64 = 6.0", "let velocity: f64 = 1e400"),
+        ]
+    else:
+        variants = [
+            ("mixed_compare", "score >= 0.5f32", "score >= 0.5f64"),
+            ("literal_overflow", "let x: f32 = -1.0f32", "let x: f32 = 1e50f32"),
+        ]
+    results["rejected"] = rejected_variants(project, variants)
+    return results
 
 
 def verify_parity(project):
@@ -267,12 +339,37 @@ def player_score(frames):
     return score * 1000 + health
 
 
+def flight_score(frames):
+    # Integrating v(t) = 6 - t/8 gives 8 * height(t) = t * (95 - t) / 2.
+    periods, tail = divmod(frames, 95)
+    heights = [t * (95 - t) // 2 for t in range(1, 96)]
+    return periods * sum(heights) + sum(heights[:tail])
+
+
+def classifications(samples):
+    # One cycle of a two-unit ReLU network. Round every operation to binary32.
+    def f32(x):
+        return struct.unpack("!f", struct.pack("!f", x))[0]
+
+    positives = []
+    for index in range(-128, 128):
+        x = index / 128
+        left = max(0, f32(f32(x * f32(-1.3)) + f32(0.1)))
+        right = max(0, f32(f32(x * f32(1.7)) - f32(0.2)))
+        score = f32(f32(left * 0.625) + f32(right * 0.875))
+        positives.append(score >= 0.5)
+    periods, tail = divmod(samples, len(positives))
+    return periods * sum(positives) + sum(positives[:tail])
+
+
 # Independent answer, timed input, smaller probes, one-line arithmetic edit.
 WORKLOADS = {
     "primes": (prime_count, 1_000_000, [1, 100], "return count"),
     "game": (game_score, 50_000_000, [0, 513], "return score"),
     "player": (player_score, 50_000_000, [0, 1, 14, 15, 16],
                "return rival.score * 1000 + remaining(player)"),
+    "physics": (flight_score, 50_000_000, [0, 1, 94, 95, 96], "return total * 8.0"),
+    "neuron": (classifications, 30_000_000, [0, 1, 255, 256, 257], "return count"),
 }
 
 
@@ -300,7 +397,8 @@ def compare(case, projects, tools, runs, runtime_runs):
                 samples["first_test"][lang].append(elapsed)
             samples["check"][lang].append(p.call("check")[1])
             require(p.initial.count(edit) == 1, f"missing edit site in {case}")
-            p.write(p.initial.replace(edit, f"{edit} + {index + 1}"))
+            delta = str(index + 1) + (".0" if case == "physics" else "")
+            p.write(p.initial.replace(edit, f"{edit} + {delta}"))
             samples["edit_check"][lang].append(p.call("check")[1])
             p.write(p.initial)
             p.call("check")
@@ -338,7 +436,9 @@ def verify(root, tools):
                 for n in [*probes, base]:
                     p.run(n, oracle(n))
                 if case == "player":
-                    checks[case][lang]["rejected"] = verify_player(p)
+                    checks[case][lang].update(verify_player(p))
+                if case in ("physics", "neuron"):
+                    checks[case][lang].update(verify_floats(case, p))
     return projects, checks
 
 
@@ -407,7 +507,9 @@ def main():
                        for fixture in report["verified"].values())
         print(f"{lang}: {tests} passing tests, {len(parity['traps'])} expected traps,"
               f" {rejected} invalid inputs rejected")
-        print("  " + ", ".join(f"{name}: {state}" for name, state in parity["repairs"].items()))
+        for case in ("parity", "player"):
+            repairs = report["verified"][case][lang]["repairs"]
+            print("  " + ", ".join(f"{name}: {state}" for name, state in repairs.items()))
     for case, values in report.get("measurements", {}).items():
         print(f"\n{case:<16} {'Scythe (ms)':>14} {'Blood (ms)':>14}  pairs")
         for name, times in values["median_ms"].items():

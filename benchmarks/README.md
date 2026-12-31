@@ -22,8 +22,9 @@ binary hashes, host CPU, inputs, expected answers, test counts and raw samples.
 ## Correctness first
 
 - The paired kernels and test blocks must match after accounting for Blood's
-  namespace, visibility and `i64` spelling. Each language supplies its own
-  entry point to read one number and write one answer.
+  namespace, visibility, `i64` spelling and standard math function names.
+  Each language supplies its own entry point to read one number and write
+  one answer.
 - `primes` counts primes through a limit using trial division. An independent
   Python sieve checks each result.
 - `game` updates a bouncing character's position and score. A separate check
@@ -41,7 +42,30 @@ binary hashes, host CPU, inputs, expected answers, test counts and raw samples.
   25 starting from 100 and a hit that exceeds the remaining health.
   Both compilers must reject a missing `mut`, the same player passed twice
   as `mut`, a write through a read-only parameter, and unknown, mistyped,
-  missing or duplicate fields.
+  missing or duplicate fields. A separate copy contains `player.healht`.
+  Reaper must restore `player.health` and show that the test reached the
+  edited expression. Blood 0.0.28 suggests the correct name during checking
+  and leaves the file unchanged when asked to apply lint fixes.
+- `physics` steps a bouncing projectile in double precision (`f64`).
+  The vertical speed starts at 6 and drops by 0.125 each frame. The
+  projectile lands every 95 frames. The reference adds `t * (95 - t) / 2`
+  over that cycle to compute eight times the sum of the heights. All
+  intermediate heights are exact binary fractions. The expected output
+  after 50 million frames is 37,600,007,250.
+- `neuron` classifies 30 million inputs using two single-precision (`f32`)
+  ReLU units and a weighted threshold. A Python reference enumerates the
+  256 distinct inputs, rounding each multiply and addition to binary32
+  with `struct`. There are 129 positives per cycle and 15,117,183 total.
+  This measures scalar inference with fixed weights.
+- Both floating-point fixtures run their tests in development and release
+  modes. They check precision, remainder, square root, signed zero, NaNs,
+  infinities, and minimum and maximum behavior. Separate malformed copies
+  check mixed types, overflowing literals and a numeric condition. Untimed
+  release probes verify that both languages truncate valid conversions to
+  signed integers toward zero. For NaN, infinity or an out-of-range value,
+  Scythe raises a runtime error. Blood's `.to_i64()` returns zero for NaN
+  and clamps the other inputs to an integer bound. The JSON report records
+  each outcome in `verified.physics` under the language's `conversions`.
 - `parity` exercises recursive Fibonacci, empty and inclusive ranges, loop
   control, short-circuiting, signed division and remainder, and UTF-8 equality.
   The harness deliberately triggers signed overflow for addition, subtraction,
@@ -100,3 +124,12 @@ release modes and evaluate the expressions on thirteen inputs. A mismatch
 reports the expression, runtime input, expected result and actual output.
 Use `--emit blood` or `--emit scythe` to reproduce the source. The seeds
 used in the first review were 2027, 0, 8234 and 10107.
+
+## Floating-point oracle
+
+Run `python3 benchmarks/float_oracle.py --seed 15123` on Linux. This is an
+additional correctness check against a C11 implementation compiled with
+contraction and fast math disabled. It tests 18 operations at each of two
+widths over 1,284 input pairs in both profiles. Compare finite results at
+the bit level, including negative zero, and require canonical `nan` output
+for NaN. Use `--emit inputs`, `--emit scythe` or `--emit c` to replay.

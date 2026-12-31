@@ -8,6 +8,7 @@ pub enum Kind {
     Name,
     Keyword,
     Number,
+    Float,
     String(String),
     Punctuation,
     Eof,
@@ -71,12 +72,11 @@ impl<'a> Lexer<'a> {
                     _ => Kind::Name,
                 }
             }
-            Some(b'0'..=b'9') => {
+            Some(b'0'..=b'9') => self.number()?,
+            Some(b'.') if matches!(bytes.get(start + 1), Some(b'0'..=b'9')) => {
                 self.pos += 1;
-                while matches!(bytes.get(self.pos), Some(b'0'..=b'9')) {
-                    self.pos += 1;
-                }
-                Kind::Number
+                self.digits();
+                return Err(incomplete_decimal(start, self.pos));
             }
             Some(b'"') => Kind::String(self.string()?),
             _ => {
@@ -115,6 +115,68 @@ impl<'a> Lexer<'a> {
             span: Span::new(start, self.pos),
             newline,
         })
+    }
+
+    fn digits(&mut self) {
+        while matches!(self.source.as_bytes().get(self.pos), Some(b'0'..=b'9')) {
+            self.pos += 1;
+        }
+    }
+
+    fn number(&mut self) -> Result<Kind, Diagnostic> {
+        let bytes = self.source.as_bytes();
+        let start = self.pos;
+        let mut kind = Kind::Number;
+        self.digits();
+
+        // An adjacent range (0..n or 0..=n) starts a separate token.
+        if bytes.get(self.pos) == Some(&b'.') && bytes.get(self.pos + 1) != Some(&b'.') {
+            self.pos += 1;
+            let fraction = self.pos;
+            self.digits();
+            if self.pos == fraction {
+                return Err(incomplete_decimal(start, self.pos));
+            }
+            kind = Kind::Float;
+        }
+
+        if matches!(bytes.get(self.pos), Some(b'e' | b'E')) {
+            self.pos += 1;
+            if matches!(bytes.get(self.pos), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            let exponent = self.pos;
+            self.digits();
+            if self.pos == exponent {
+                return Err(Diagnostic::new(
+                    "E0106",
+                    Span::new(start, self.pos),
+                    "Missing digits in the exponent.",
+                )
+                .help("Write an exponent like 1e3, 1.5E+2 or 4e-5."));
+            }
+            kind = Kind::Float;
+        }
+
+        // Consume the entire suffix so a typo like 1f322 cannot silently
+        // split into an f32 literal and a second number.
+        let suffix = self.pos;
+        while matches!(
+            bytes.get(self.pos),
+            Some(b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
+        ) {
+            self.pos += 1;
+        }
+        match &self.source[suffix..self.pos] {
+            "" => Ok(kind),
+            "f32" | "f64" => Ok(Kind::Float),
+            _ => Err(Diagnostic::new(
+                "E0107",
+                Span::new(suffix, self.pos),
+                "Unknown suffix on a number.",
+            )
+            .help("Use f32 or f64, or leave the suffix off.")),
+        }
     }
 
     fn string(&mut self) -> Result<String, Diagnostic> {
@@ -176,6 +238,15 @@ impl<'a> Lexer<'a> {
     }
 }
 
+fn incomplete_decimal(start: usize, end: usize) -> Diagnostic {
+    Diagnostic::new(
+        "E0105",
+        Span::new(start, end),
+        "A decimal point needs a digit on each side.",
+    )
+    .help("Write 0.5 or 5.0. For a range, use .. or ..=.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,6 +276,50 @@ mod tests {
             "||", "/=", "",
         ] {
             assert_eq!(lexer.next().unwrap().text, expected);
+        }
+    }
+
+    #[test]
+    fn floating_tokens_preserve_adjacent_ranges_and_field_access() {
+        let mut lexer = Lexer::new("1.5..2e-3 0..=p.x 1f32+2.0E+4f64-1e2f32");
+        for (text, kind) in [
+            ("1.5", Kind::Float),
+            ("..", Kind::Punctuation),
+            ("2e-3", Kind::Float),
+            ("0", Kind::Number),
+            ("..=", Kind::Punctuation),
+            ("p", Kind::Name),
+            (".", Kind::Punctuation),
+            ("x", Kind::Name),
+            ("1f32", Kind::Float),
+            ("+", Kind::Punctuation),
+            ("2.0E+4f64", Kind::Float),
+            ("-", Kind::Punctuation),
+            ("1e2f32", Kind::Float),
+            ("", Kind::Eof),
+        ] {
+            let token = lexer.next().unwrap();
+            assert_eq!((token.text, token.kind), (text, kind));
+        }
+    }
+
+    #[test]
+    fn malformed_numbers_pinpoint_the_invalid_part() {
+        for (source, code, highlighted) in [
+            (".5", "E0105", ".5"),
+            ("1.", "E0105", "1."),
+            ("1.e2", "E0105", "1."),
+            ("1e", "E0106", "1e"),
+            ("1.25E+", "E0106", "1.25E+"),
+            ("1e-f32", "E0106", "1e-"),
+            ("2f322", "E0107", "f322"),
+            ("1.0f16", "E0107", "f16"),
+            ("1.0e2f64x", "E0107", "f64x"),
+        ] {
+            let error = Lexer::new(source).next().unwrap_err();
+            assert_eq!(error.code, code);
+            assert_eq!(&source[error.span.start..error.span.end], highlighted);
+            assert!(error.edit.is_none());
         }
     }
 

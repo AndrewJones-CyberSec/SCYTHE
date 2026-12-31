@@ -82,10 +82,10 @@ edit, compile, run and repair cycle over adding commands.
 
 - [x] Implement flat structs, named fields, value copies, explicit `mut`
       parameters and checks for exclusive use. Run the original Player demo.
-- [ ] Support native 32-bit and 64-bit floating point. Check literals,
+- [x] Support native 32-bit and 64-bit floating point. Check literals,
       conversions, IEEE behavior, game movement and an AI calculation.
-      Compare matching work against Blood and publish raw local results here.
-      Read the [floating point guidance](docs/guidance.md#floating-point) first.
+      See [floating point guidance](docs/guidance.md#floating-point).
+- [ ] Compare matching work against Blood and retain raw measurements.
 
 ## Design notes from the documentation review
 
@@ -97,7 +97,7 @@ The reasoning is in [docs/guidance.md](docs/guidance.md).
 - [x] Complete the grammar for struct fields, struct values and field access.
 - [x] Check that every production diagnostic code in `src/` appears in
       `docs/errors.md`. Exercise the reference against the compiler.
-- [ ] With floats, add the conversion, NaN, negative zero and printing cases
+- [x] With floats, add the conversion, NaN, negative zero and printing cases
       listed in the guidance to both build modes.
 - [ ] For nested fields and arrays, evaluate assignment targets once. Consider
       a shared representation for reads, writes and mutable arguments.

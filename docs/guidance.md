@@ -1,8 +1,8 @@
 # Guidance for upcoming work
 
-Use [ROADMAP.md](../ROADMAP.md) for priorities. The implementation notes below
-were checked against `dev` at `40ce812` with Clang 19 on Linux x86-64. Future
-designs are proposals. When a test and the specification disagree, investigate
+Use [ROADMAP.md](../ROADMAP.md) for priorities. The review began on `dev` at
+`40ce812` with Clang 19 on Linux x86-64 and continued through the float
+implementation. Future designs are proposals. When a test and the specification disagree, investigate
 the cause and keep a regression case. A current implementation can itself
 contain a bug.
 
@@ -28,35 +28,31 @@ a missing variant. It cannot detect an omitted cache dependency.
 | `src/llvm.rs` | `IrType`, literals, `binary`, unary minus, `print` dispatch in `call` |
 | `runtime/runtime.c` | Add typed I/O only for types with defined input or output semantics |
 | `src/graph.rs`, `reject_aliases` | Walk every new expression form, or calls and aliases inside it go unseen |
-| `src/cache.rs` | `pure` lists the deterministic built-ins by name |
+| `src/cache.rs` | `pure` consults `is_pure_builtin` in `src/check.rs` |
 | `src/llvm.rs` probes | A repair inside the new expression must still record a hit |
 
 Two places need explicit tests.
 
-- **Cache purity.** `pure` allows calls to user functions, `min` and `max`.
-  The cache also checks every transitively reached function. A new
-  deterministic built-in that is left out makes its tests rerun every time.
-  Adding one that reads input, time or randomness is worse. It lets a stale
-  pass be reused.
-- **Reaper operands.** `plausible_int` is one of the parser guards for `=>`.
-  A suitable expression boundary and successful rechecking also matter. Literals of a new ordered type need adding there.
+- **Cache purity.** `pure` uses the effect flags in `BUILTINS`.
+  The cache also checks every transitively reached function. Marking
+  a deterministic function impure costs time. Marking a function that reads
+  input, time or randomness pure can reuse a stale pass.
+- **Reaper operands.** `plausible_number` is one of the parser guards for `=>`.
+  A suitable expression boundary and successful rechecking also matter.
+  Check the guard when adding literals of a new ordered type.
 
 Finish with the language spec, the Scythe skill, [errors.md](errors.md), an
 example that runs and a paired Blood case where one makes sense.
 
 ## Floating point
 
-This section guides the upcoming float implementation. At `40ce812` `1.5` and `1
-+ 1.5` produce E0214. Both `1.` and `.5` produce E0201. The lexer recognizes
-`0..10`, `0..=10` and `1..2` as integer ranges. Require digits on each side of a
-decimal point. Keep `player.health` as field access. Test `1.0..2.0` separately
-from a valid integer loop.
-
-Arithmetic and ordering currently use `int`. Equality already works on booleans
-and strings. For numeric operations, require both operands to have the same
-concrete type. Keep `for` integer-only and suggest a deliberate conversion on
-mixed types. The current `min` and `max` take two integers. Resolve overloads at
-compile time and specify NaN and signed-zero behavior.
+Scythe now uses `float` (also spelled `f64`) and `f32`. Read
+[the numeric rules](../LANGUAGE_SPEC.md#floating-point) before changing
+them. Source decimals require digits on each side of the point.
+`0..10`, `0..=10`, `1..2` and `player.health` must keep their meanings.
+Float endpoints in `for i in 1.0..2.0` and mixed `1 + 1.5` now give E0401.
+Suggest a deliberate conversion, keeping `for` integer-only. Built-ins such
+as `min` and `max` resolve to a single width at compile time.
 
 ### LLVM checks
 
@@ -66,7 +62,7 @@ compile time and specify NaN and signed-zero behavior.
 | `!=` | `fcmp une` is true for an unordered pair. `fcmp one` is false for unordered operands, as is `fcmp oeq`. |
 | `== < <= > >=` | Ordered predicates are false if either operand is NaN. |
 | `+ - * /` | Use `fadd`, `fsub`, `fmul`, `fdiv` without fast-math flags. Reassociation or contraction can change results. |
-| `%` | Use `frem`. A dynamic remainder with Clang 19 on Linux required `-lm` for `fmod`. The original link command omits it. |
+| `%` | Use `frem`. A dynamic remainder with Clang 19 on Linux required `-lm` for `fmod`. `native.rs` links it on Linux. |
 | Constants | Use exact hex bits. Clang 19 accepts `double 0.1` and `float 1.5` but rejects `float 0.1`. Decimal IR is parsed through binary64 and must narrow exactly for binary32. |
 
 For a binary32 literal, parse the source directly to binary32, widen that
@@ -81,10 +77,10 @@ Report the source line. Converting `i64::MAX` to binary64 rounds it to the
 excluded upper limit. Beyond 2⁵³ some integers still have exact binary64
 representations, but consecutive integers can round to the same value.
 
-Specify round-trip printing and stable spellings for special values. Fixed
-six-place `%f` can turn small nonzero values into apparent zeros. Shortest
-formatting and a trailing `.0` are separate display choices. Exercise both build
-modes against independent answers for `0.1 + 0.2`, extremes, signed zero, NaN,
+The runtime prints up to 9 or 17 significant digits, using `nan` for all
+NaNs. The format preserves round trips and can print `1.0` as `1`. Fixed
+six-place `%f` can turn small nonzero values into apparent zeros. Test both
+build modes against independent answers for `0.1 + 0.2`, extremes, signed zero, NaN,
 infinities and conversion boundaries. Compare bits for finite values and
 classify NaNs without relying on a payload.
 
@@ -177,8 +173,6 @@ calls, checks, copies and memory use before explaining a difference.
 
 ## Open decisions
 
-- Consider `float` for binary64 with `f64` as an alias, and `f32` for
-  single-precision data. Record the decision in the language specification.
 - Keep native interoperability at its roadmap position. A window or GPU
   backend could use a library or a runtime binding. Neither choice requires
   exposing arbitrary C calls early.

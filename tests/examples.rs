@@ -88,3 +88,31 @@ fn all_adventure_routes_have_an_ending() {
         assert_eq!(out.lines().last(), Some(ending), "{route}");
     }
 }
+
+#[test]
+fn game_motion_and_learning_run_with_native_floats() {
+    let f = build(include_str!("../examples/jump.scy"));
+    assert_eq!(
+        play(&f, ""),
+        "Height every quarter second\n1.75\n3\n3.75\n4\n3.75\n3\n1.75\n0\nDistance travelled\n6\n"
+    );
+    let f = build(include_str!("../examples/learn.scy"));
+    let prediction: f32 = play(&f, "").lines().last().unwrap().parse().unwrap();
+    assert!((prediction - 7.0).abs() < 1e-5);
+}
+
+#[test]
+fn interactive_distance_handles_extremes() {
+    let f = build(include_str!("../examples/distance.scy"));
+    for (input, answer) in [
+        ("1.5 2", "2.5"),
+        ("-3e0 4.0", "5"),
+        ("0.0 0", "0"),
+        (
+            "1.7e308 1.7e308",
+            "This distance is too large to represent.",
+        ),
+    ] {
+        assert_eq!(play(&f, input).lines().last(), Some(answer));
+    }
+}

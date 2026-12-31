@@ -1,0 +1,50 @@
+namespace twins
+
+priv fn flight(frames: i64) -> f64 {
+    let height: f64 = 0.0
+    let velocity: f64 = 6.0
+    let total: f64 = 0.0
+    let frame: i64 = 0
+    while frame < frames {
+        velocity = velocity - 0.125
+        height = height + velocity
+        if height <= 0.0 {
+            height = 0.0
+            velocity = 6.0
+        }
+        total = total + height
+        frame += 1
+    }
+    return total * 8.0
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let input = std.sys.Stdio.read_all_bytes(64)?.to_str()?
+    let result = flight(std.num.parse_i64(input.trim())?).to_i64()
+    std.sys.Stdio.write_out("$result\n")?
+}
+
+test "flight and IEEE arithmetic" {
+    assert flight(0) == 0.0
+    assert flight(1) == 47.0
+    assert flight(95) == 71440.0
+    assert flight(96) == 71487.0
+    let z: f64 = 0.0
+    let nan = z / z
+    let negative: f64 = -5.5
+    assert negative % 2.0 == -1.5
+    assert std.f64.is_nan(negative % z)
+    assert std.f64.is_nan(nan)
+    assert nan != nan
+    assert !(nan < z || nan > z || nan <= z || nan >= z)
+    assert !std.f64.is_finite(1.0 / z)
+    assert 1.0 / std.f64.sqrt(-z) < z
+    assert 1.0 / std.f64.abs(-z) > z
+    assert std.f64.is_nan(std.f64.sqrt(-1.0))
+    assert std.f64.min(nan, 2.0) == 2.0
+    assert std.f64.max(2.0, nan) == 2.0
+    assert 1.0 / std.f64.min(-z, z) < z
+    assert 1.0 / std.f64.min(z, -z) < z
+    assert 1.0 / std.f64.max(-z, z) > z
+    assert 1.0 / std.f64.max(z, -z) > z
+}

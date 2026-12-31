@@ -1,0 +1,48 @@
+// Train a tiny linear model to estimate the price of a bundle of resources.
+// Each example nudges two single-precision weights towards a known price.
+struct Model {
+    wood: f32
+    stone: f32
+}
+
+fn price(model: Model, wood: f32, stone: f32) -> f32 {
+    return model.wood * wood + model.stone * stone
+}
+
+fn learn(mut model: Model, wood: f32, stone: f32, known: f32) {
+    let error = known - price(model, wood, stone)
+    let rate = 0.25f32
+    model.wood += rate * error * wood
+    model.stone += rate * error * stone
+}
+
+fn train(rounds: int) -> Model {
+    let model = Model { wood: 0.0f32, stone: 0.0f32 }
+    for round in 0..rounds {
+        learn(mut model, 1.0f32, 0.0f32, 1.5f32)
+        learn(mut model, 0.0f32, 1.0f32, 0.5f32)
+        learn(mut model, 1.0f32, 1.0f32, 2.0f32)
+    }
+    return model
+}
+
+fn main() {
+    let model = train(64)
+    print("Estimated price for 4 wood and 2 stone")
+    print(price(model, 4.0f32, 2.0f32))
+}
+
+test "one update reduces the error" {
+    let model = train(0)
+    let before = price(model, 1.0f32, 0.0f32)
+    learn(mut model, 1.0f32, 0.0f32, 1.5f32)
+    let after = price(model, 1.0f32, 0.0f32)
+    assert abs(1.5f32 - after) < abs(1.5f32 - before)
+}
+
+test "predict a bundle outside the training data" {
+    let model = train(64)
+    let result = price(model, 4.0f32, 2.0f32)
+    assert is_finite(result)
+    assert abs(result - 7.0f32) < 1e-5f32
+}

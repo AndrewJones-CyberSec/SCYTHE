@@ -151,15 +151,17 @@ impl<'a> Parser<'a> {
     fn type_name(&mut self, result: bool) -> ParseResult<Type> {
         let ty = match self.current.text {
             "int" => Type::Int,
+            "f32" => Type::F32,
+            "float" | "f64" => Type::F64,
             "bool" => Type::Bool,
             "str" => Type::Str,
             "void" if result => Type::Void,
             text if self.structs.contains_key(text) => Type::Struct(self.structs[text]),
             _ => {
                 let valid = if result {
-                    "int, bool, str, void or a declared struct"
+                    "int, float, f32, f64, bool, str, void or a declared struct"
                 } else {
-                    "int, bool, str or a declared struct"
+                    "int, float, f32, f64, bool, str or a declared struct"
                 };
                 let found = self.found();
                 return Err(Diagnostic::new(
@@ -228,7 +230,7 @@ impl<'a> Parser<'a> {
                     type_span,
                     "Nested struct fields are not supported yet.",
                 )
-                .help("Declare fields with int, bool or str."));
+                .help("Declare fields with int, float, f32, f64, bool or str."));
             }
             fields.push((field, ty));
             self.field_separator()?;
@@ -486,13 +488,6 @@ impl<'a> Parser<'a> {
         while !self.current.newline || self.parens != 0 {
             // Postfix field access binds even more tightly than unary - and !.
             if self.eat(".")? {
-                if matches!(left.kind, ExprKind::Int(_)) && self.current.kind == Kind::Number {
-                    return Err(Diagnostic::new(
-                        "E0214",
-                        Span::new(left.span.start, self.current.span.end),
-                        "Floating-point numbers are not supported yet.",
-                    ).help("Use a whole number. For an integer range, write .. or ..= between the bounds."));
-                }
                 let field = self.name("a field name after .")?;
                 height += 1;
                 if height > MAX_EXPR_HEIGHT {
@@ -510,7 +505,7 @@ impl<'a> Parser<'a> {
             }
             let operator = self.advance()?;
             // Every supported binary operator associates to the left.
-            let rhs = self.pratt(depth + 1, power + 1);
+            let (right, rhs_height) = self.pratt(depth + 1, power + 1)?;
             if operator.text == "=>" {
                 // A transposition is a candidate only between complete
                 // operands. Never reinterpret an arrow in a declaration.
@@ -525,15 +520,11 @@ impl<'a> Parser<'a> {
                     "{" | "}" | ";" | "&&" | "||" | "==" | "!="
                 ) || (self.parens > 0 && matches!(self.current.text, ")" | ","))
                     || (self.parens == 0 && self.current.newline);
-                if boundary
-                    && plausible_int(&left)
-                    && rhs.is_ok_and(|(right, _)| plausible_int(&right))
-                {
+                if boundary && plausible_number(&left) && plausible_number(&right) {
                     diagnostic = diagnostic.edit(operator.span, ">=");
                 }
                 return Err(diagnostic);
             }
-            let (right, rhs_height) = rhs?;
             height = height.max(rhs_height) + 1;
             if height > MAX_EXPR_HEIGHT {
                 return Err(too_deep(operator.span));
@@ -577,6 +568,7 @@ impl<'a> Parser<'a> {
                 }
             }
             _ => match self.current.kind {
+                Kind::Float => float_literal(self.advance()?)?,
                 Kind::Number => {
                     let number = self.advance()?;
                     let value = number.text.parse::<i64>().map_err(|_| {
@@ -698,12 +690,60 @@ fn unique_closer(expr: &Expr) -> bool {
     }
 }
 
-// Exclude obvious non-integer syntax before proposing >=. The type checker
+// Parse at the declared precision. In particular, parsing as f64 and then
+// narrowing to f32 could round twice near a halfway value.
+fn float_literal(token: Token<'_>) -> ParseResult<ExprKind> {
+    let invalid = |_| Diagnostic::new("E0214", token.span, "Invalid floating-point literal.");
+    let (digits, kind, width, value) = if let Some(digits) = token.text.strip_suffix("f32") {
+        let value = digits.parse::<f32>().map_err(invalid)?;
+        (digits, ExprKind::F32(value), "f32", f64::from(value))
+    } else {
+        let digits = token.text.strip_suffix("f64").unwrap_or(token.text);
+        let value = digits.parse::<f64>().map_err(invalid)?;
+        (digits, ExprKind::F64(value), "f64", value)
+    };
+    if !value.is_finite() {
+        return Err(Diagnostic::new(
+            "E0215",
+            token.span,
+            format!("This number is too large to represent as {width}."),
+        )
+        .help(if width == "f32" {
+            "The largest finite f32 is 3.4028235e38f32. Larger values may fit in f64."
+        } else {
+            "The largest finite float is 1.7976931348623157e308."
+        }));
+    }
+    // Keep subnormals and exact zero. Ignore the exponent digits when
+    // deciding whether the written value was zero (for example, 0e-100).
+    if value == 0.0
+        && digits
+            .bytes()
+            .take_while(|b| !matches!(b, b'e' | b'E'))
+            .any(|b| matches!(b, b'1'..=b'9'))
+    {
+        return Err(Diagnostic::new(
+            "E0216",
+            token.span,
+            format!("This nonzero number rounds to zero as {width}."),
+        )
+        .help(if width == "f32" {
+            "Write 1.4e-45f32 for the smallest positive f32. Smaller values may fit in f64."
+        } else {
+            "Write 5e-324 for the smallest positive float."
+        }));
+    }
+    Ok(kind)
+}
+
+// Exclude obvious non-numeric syntax before proposing >=. The type checker
 // verifies names and calls when Reaper checks the candidate.
-fn plausible_int(expr: &Expr) -> bool {
+fn plausible_number(expr: &Expr) -> bool {
     matches!(
         expr.kind,
         ExprKind::Int(_)
+            | ExprKind::F32(_)
+            | ExprKind::F64(_)
             | ExprKind::Call(..)
             | ExprKind::Var(_)
             | ExprKind::Field(..)
@@ -871,12 +911,103 @@ mod tests {
     }
 
     #[test]
+    fn invalid_float_token_is_diagnosed() {
+        let error = float_literal(Token {
+            text: "1e",
+            kind: Kind::Float,
+            span: Span::new(0, 2),
+            newline: false,
+        })
+        .unwrap_err();
+        assert_eq!(error.code, "E0214");
+    }
+
+    #[test]
+    fn floating_widths_and_aliases_are_explicit() {
+        let program = parse(
+            "struct Point { x: f32, y: f64 }
+            fn scale(n: float) -> f64 { let step: f32 = 0.1f32; return n * 3.5e2f64 }",
+        )
+        .unwrap();
+        assert_eq!(program.structs[0].fields[0].1, Type::F32);
+        assert_eq!(program.structs[0].fields[1].1, Type::F64);
+        assert_eq!(program.functions[0].params[0].1, Type::F64);
+        assert_eq!(program.functions[0].ret, Type::F64);
+        assert!(matches!(
+            program.functions[0].body[0].kind,
+            StmtKind::Let(_, Some(Type::F32), _)
+        ));
+        for (text, want) in [
+            ("1e-3", 0.001),
+            ("1.25", 1.25),
+            ("3.5E+2f64", 350.0),
+            ("9f64", 9.0),
+        ] {
+            let ExprKind::F64(n) = initializer(text).kind else {
+                panic!("{text}")
+            };
+            assert_eq!(n, want);
+        }
+        for (text, want) in [("1f32", 1.0), ("1.0f32", 1.0), ("0.5e1f32", 5.0)] {
+            let ExprKind::F32(n) = initializer(text).kind else {
+                panic!("{text}")
+            };
+            assert_eq!(n, want);
+        }
+    }
+
+    #[test]
+    fn parse_at_target_precision_and_preserve_subnormals() {
+        // Just above the midpoint between 1.0f32 and its successor. Going
+        // through f64 would lose the final digit and round back to 1.0f32.
+        let text = "1.0000000596046447753906250000000000001f32";
+        let ExprKind::F32(n) = initializer(text).kind else {
+            panic!()
+        };
+        assert_eq!(n.to_bits(), 1.0f32.to_bits() + 1);
+        let ExprKind::F32(tiny) = initializer("1.4e-45f32").kind else {
+            panic!()
+        };
+        assert_eq!(tiny.to_bits(), 1);
+        let ExprKind::F64(tiny) = initializer("5e-324").kind else {
+            panic!()
+        };
+        assert_eq!(tiny.to_bits(), 1);
+        for text in ["0f32", "0.0E-9999f32", "0e9999", "000.0e+1f64"] {
+            assert!(
+                matches!(
+                    initializer(text).kind,
+                    ExprKind::F32(0.0) | ExprKind::F64(0.0)
+                ),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn reject_nonfinite_or_underflowing_literals_without_guessing_an_edit() {
+        for (text, code) in [
+            ("3.5e38f32", "E0215"),
+            ("1.8e308f64", "E0215"),
+            ("1e999", "E0215"),
+            ("1.0e-46f32", "E0216"),
+            ("1e-324", "E0216"),
+            ("1.0e-9999f64", "E0216"),
+        ] {
+            let source = format!("fn main() {{ if n => {text} {{ return }} }}");
+            let error = parse(&source).unwrap_err();
+            assert_eq!(error.code, code);
+            assert_eq!(&source[error.span.start..error.span.end], text);
+            assert!(error.edit.is_none());
+        }
+    }
+
+    #[test]
     fn invalid_declarations_produce_diagnostics() {
         for (bad, code) in [
             ("// empty", "E0201"),
             ("fn if() {}", "E0201"),
             ("fn f() { let true = 2 }", "E0201"),
-            ("fn f() { print(1.5) }", "E0214"),
             ("fn f(x: void) {}", "E0202"),
             ("fn f() -> unknown {}", "E0202"),
             ("fn f() { get() = 1 }", "E0205"),
@@ -909,6 +1040,16 @@ mod tests {
                 "fn f() { print(twice(42)) }",
             ),
             ("fn f() { print(42\n}", "E0207", "fn f() { print(42)\n}"),
+            (
+                "fn f() { if 1f32 => 2.5f32 {} }",
+                "E0208",
+                "fn f() { if 1f32 >= 2.5f32 {} }",
+            ),
+            (
+                "fn f() { if p.x => 1e-3 {} }",
+                "E0208",
+                "fn f() { if p.x >= 1e-3 {} }",
+            ),
             (
                 "fn f() { if n + 1 => -2 && b {} }",
                 "E0208",

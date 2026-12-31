@@ -82,7 +82,7 @@ fn pure(graph: &Graph<'_>, owner: Definition) -> bool {
     graph
         .calls(owner)
         .iter()
-        .all(|call| call.function.is_some() || matches!(call.name, "min" | "max"))
+        .all(|call| call.function.is_some() || crate::check::is_pure_builtin(call.name))
 }
 
 /// A reachable body change invalidates a test even when the function's

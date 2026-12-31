@@ -74,12 +74,15 @@ This release binary and the source checkout above are separate revisions.
 
 | Same experiment | Scythe | Blood |
 | --- | --- | --- |
-| Paired language tests | 8 passed | 8 passed |
-| Invalid syntax and types | 12 rejected | 12 rejected |
+| Paired language tests | 10 passed | 10 passed |
+| Invalid syntax and types | 19 rejected | 19 rejected |
 | Release arithmetic traps | 8 detected | 8 detected |
 | Change a recursive helper | 1 test reran and failed, 4 cached | 1 test reran and failed, 4 cached |
 | Empty test selection | Exit 2 | Exit 2 |
-| Typo, missing parenthesis, transposed comparison | Reaper restored all three and verified execution | Lint refused all three during loading |
+| Function and field typos, missing parenthesis, transposed comparison | Reaper restored all four and verified execution | Lint refused the changes during loading or checking |
+| Signed zero, NaN, infinity, scalar `f32` inference, `f64` motion | Passed in both modes | Passed in both modes |
+| Convert −3.75 to an integer | −3 | −3 |
+| Convert NaN or infinity to an integer | Stops with a line number | Zero for NaN, signed limit for infinity |
 | Redundant integer clone | No clone operation in this subset | Lint removed the clone and tests passed |
 
 The repair experiments target different capabilities. Blood also supports

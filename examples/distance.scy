@@ -1,0 +1,34 @@
+// Try 1.5 and 2. Read decimal input or scientific notation such as 2e-3.
+fn distance(x: float, y: float) -> float {
+    // Scale first so squaring a very large coordinate cannot overflow.
+    let scale = max(abs(x), abs(y))
+    if scale == 0.0 {
+        return 0.0
+    }
+    let a = x / scale
+    let b = y / scale
+    return scale * sqrt(a * a + b * b)
+}
+
+fn main() {
+    print("Enter horizontal and vertical distances")
+    let x = read_float()
+    let y = read_float()
+    let length = distance(x, y)
+    if is_finite(length) {
+        print("Straight-line distance")
+        print(length)
+    } else {
+        print("This distance is too large to represent.")
+    }
+}
+
+test "zero and negative coordinates" {
+    assert distance(0.0, 0.0) == 0.0
+    assert distance(-1.5, 2.0) == 2.5
+}
+
+test "large and tiny coordinates keep their scale" {
+    assert abs(distance(3e200, 4e200) / 5e200 - 1.0) < 1e-12
+    assert abs(distance(3e-200, 4e-200) / 5e-200 - 1.0) < 1e-12
+}

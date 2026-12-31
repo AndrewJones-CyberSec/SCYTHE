@@ -37,6 +37,8 @@ impl Name {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
     Int,
+    F32,
+    F64,
     Bool,
     Str,
     Void,
@@ -47,6 +49,8 @@ impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Type::Int => "int",
+            Type::F32 => "f32",
+            Type::F64 => "float",
             Type::Bool => "bool",
             Type::Str => "str",
             Type::Void => "void",
@@ -128,6 +132,8 @@ impl Expr {
 #[derive(Debug)]
 pub enum ExprKind {
     Int(i64),
+    F32(f32),
+    F64(f64),
     Bool(bool),
     Str(String),
     Var(Name),
@@ -161,11 +167,21 @@ pub enum Binary {
 }
 
 impl Type {
+    pub fn is_float(self) -> bool {
+        matches!(self, Self::F32 | Self::F64)
+    }
+
+    pub fn is_numeric(self) -> bool {
+        self == Self::Int || self.is_float()
+    }
+
     /// Keep diagnostics and symbol queries source-level even though struct
     /// types are small indices in a checked tree.
     pub fn label(self, types: &[StructDef]) -> &str {
         match self {
             Type::Int => "int",
+            Type::F32 => "f32",
+            Type::F64 => "float",
             Type::Bool => "bool",
             Type::Str => "str",
             Type::Void => "void",

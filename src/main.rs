@@ -19,7 +19,7 @@ const HELP: &str = "Scythe — native compiler and test runner
   scythe run FILE.scy                    Compile and run the program
   scythe test FILE.scy                   Run named tests in separate processes
   scythe repair FILE.scy [--apply]       Preview or write a verified correction
-  scythe map FILE.scy                    List functions and tests
+  scythe map FILE.scy                    List structs, functions and tests
   scythe inspect FILE.scy NAME           Show one definition and its tests
   scythe callers FILE.scy NAME           Locate direct calls
   scythe dependencies FILE.scy NAME      Trace the functions a definition uses

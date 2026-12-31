@@ -4,41 +4,78 @@ use crate::{ast::*, diagnostic::Diagnostic};
 use std::collections::HashMap;
 type Checked<T> = Result<T, Diagnostic>;
 
-#[derive(Debug)]
+#[derive(Clone, Copy)]
+enum Parameter {
+    Value(Type),
+    Mutable(Type),
+    Printable,
+    Numeric,
+    Floating,
+    SameAsFirst,
+}
+
+#[derive(Clone, Copy)]
+enum Returns {
+    Fixed(Type),
+    SameAsFirst,
+}
+
 struct Signature {
-    params: Vec<(Type, bool)>,
-    ret: Type,
+    params: Vec<Parameter>,
+    ret: Returns,
     definition: Option<Span>,
 }
 
 type Signatures = HashMap<String, Signature>;
 
-fn builtins() -> Signatures {
+// Builtin overloads resolve during checking. A new builtin must declare its
+// effects here so an input or random draw never becomes a cached test pass.
+type Builtin = (&'static str, &'static [Parameter], Returns, bool);
+const BUILTINS: &[Builtin] = {
+    use Parameter::{Floating, Numeric, Printable, SameAsFirst, Value};
+    use Returns::Fixed;
     use Type::*;
-    [
-        // print is overloaded. Its one parameter accepts any non-void type.
-        ("print", vec![Void], Void),
-        ("read_int", vec![], Int),
-        ("random", vec![Int], Int),
-        ("min", vec![Int, Int], Int),
-        ("max", vec![Int, Int], Int),
+    &[
+        // Name, parameter rules, result, deterministic without I/O.
+        ("print", &[Printable], Fixed(Void), false),
+        ("read_int", &[], Fixed(Int), false),
+        ("read_float", &[], Fixed(F64), false),
+        ("random", &[Value(Int)], Fixed(Int), false),
+        ("min", &[Numeric, SameAsFirst], Returns::SameAsFirst, true),
+        ("max", &[Numeric, SameAsFirst], Returns::SameAsFirst, true),
+        ("abs", &[Floating], Returns::SameAsFirst, true),
+        ("sqrt", &[Floating], Returns::SameAsFirst, true),
+        ("is_nan", &[Floating], Fixed(Bool), true),
+        ("is_finite", &[Floating], Fixed(Bool), true),
+        ("float", &[Numeric], Fixed(F64), true),
+        ("f64", &[Numeric], Fixed(F64), true),
+        ("f32", &[Numeric], Fixed(F32), true),
+        ("int", &[Numeric], Fixed(Int), true),
     ]
-    .into_iter()
-    .map(|(name, params, ret)| {
-        (
-            name.to_owned(),
-            Signature {
-                params: params.into_iter().map(|ty| (ty, false)).collect(),
-                ret,
-                definition: None,
-            },
-        )
-    })
-    .collect()
+};
+
+fn builtins() -> Signatures {
+    BUILTINS
+        .iter()
+        .map(|&(name, params, ret, _)| {
+            (
+                name.to_owned(),
+                Signature {
+                    params: params.to_vec(),
+                    ret,
+                    definition: None,
+                },
+            )
+        })
+        .collect()
 }
 
 pub(crate) fn is_builtin(name: &str) -> bool {
-    builtins().contains_key(name)
+    BUILTINS.iter().any(|b| b.0 == name)
+}
+
+pub(crate) fn is_pure_builtin(name: &str) -> bool {
+    BUILTINS.iter().any(|&(n, _, _, pure)| pure && name == n)
 }
 
 pub fn check(program: &mut Program) -> Checked<()> {
@@ -72,9 +109,15 @@ pub fn check(program: &mut Program) -> Checked<()> {
                 params: f
                     .params
                     .iter()
-                    .map(|(name, ty)| (*ty, name.mutable))
+                    .map(|(name, ty)| {
+                        if name.mutable {
+                            Parameter::Mutable(*ty)
+                        } else {
+                            Parameter::Value(*ty)
+                        }
+                    })
                     .collect(),
-                ret: f.ret,
+                ret: Returns::Fixed(f.ret),
                 definition: Some(f.name.span),
             },
         );
@@ -225,6 +268,15 @@ impl<'a> Context<'a> {
     }
 
     fn bind(&mut self, name: &mut Name, ty: Type, writable: bool) -> Checked<()> {
+        if let Some(&id) = self.types.names.get(name.text.as_str()) {
+            return Err(Diagnostic::new(
+                "E0301",
+                name.span,
+                format!("'{}' is already a struct name", name.text),
+            )
+            .related(self.types.defs[id].name.span, "struct declared here")
+            .help("Give the variable a different name, for example a lowercase name."));
+        }
         let scope = self.scopes.last_mut().unwrap();
         if let Some(b) = scope.get(&name.text) {
             return Err(duplicate("variable", name, Some(b.span)));
@@ -406,11 +458,40 @@ impl<'a> Context<'a> {
         Ok(ty)
     }
 
+    fn numeric(&self, expr: &mut Expr) -> Checked<Type> {
+        let ty = self.value(expr)?;
+        self.expect_numeric(expr.span, ty, false)?;
+        Ok(ty)
+    }
+
+    fn expect_numeric(&self, span: Span, actual: Type, float_only: bool) -> Checked<()> {
+        if actual.is_float() || (!float_only && actual.is_numeric()) {
+            return Ok(());
+        }
+        let found = actual.label(self.types.defs);
+        let wanted = if float_only {
+            "float or f32"
+        } else {
+            "int, float or f32"
+        };
+        Err(
+            Diagnostic::new("E0401", span, format!("expected {wanted}, found {found}"))
+                .expected(wanted, found)
+                .help(if float_only {
+                    "Use a decimal such as 4.0 or convert a number with float(...) or f32(...)."
+                } else {
+                    "Use a number such as 42, 0.5 or 0.5f32."
+                }),
+        )
+    }
+
     fn expr(&self, expr: &mut Expr) -> Checked<Type> {
         use Binary::*;
         use Type::*;
         expr.ty = match &mut expr.kind {
             ExprKind::Int(_) => Int,
+            ExprKind::F32(_) => F32,
+            ExprKind::F64(_) => F64,
             ExprKind::Str(_) => Str,
             ExprKind::Bool(_) => Bool,
             ExprKind::Var(name) => self.resolve(name)?.ty,
@@ -429,33 +510,35 @@ impl<'a> Context<'a> {
                     .map_err(|err| self.suggest_field(err, ty, field))?
             }
             ExprKind::Call(name, args) => self.call(name, args)?,
-            ExprKind::Unary(op, arg) => {
-                let ty = match op {
-                    Unary::Neg => Int,
-                    Unary::Not => Bool,
-                };
-                self.require(arg, ty)?;
-                ty
+            ExprKind::Unary(Unary::Not, arg) => {
+                self.require(arg, Bool)?;
+                Bool
             }
+            ExprKind::Unary(Unary::Neg, arg) => self.numeric(arg)?,
             ExprKind::Binary(left, op, right) => {
-                let (operand, result) = match op {
-                    Eq | Ne => (self.value(left)?, Bool),
-                    Lt | Le | Gt | Ge => (Int, Bool),
-                    And | Or => (Bool, Bool),
-                    Add | Sub | Mul | Div | Rem => (Int, Int),
+                let operand = match op {
+                    Eq | Ne => {
+                        let ty = self.value(left)?;
+                        if matches!(ty, Struct(_)) {
+                            return Err(Diagnostic::new(
+                                "E0406",
+                                expr.span,
+                                "compare individual fields instead of whole structs",
+                            ));
+                        }
+                        ty
+                    }
+                    And | Or => {
+                        self.require(left, Bool)?;
+                        Bool
+                    }
+                    _ => self.numeric(left)?,
                 };
-                if matches!(operand, Struct(_)) {
-                    return Err(Diagnostic::new(
-                        "E0406",
-                        expr.span,
-                        "compare individual fields instead of whole structs",
-                    ));
-                }
-                if !matches!(op, Eq | Ne) {
-                    self.require(left, operand)?;
-                }
                 self.require(right, operand)?;
-                result
+                match op {
+                    Add | Sub | Mul | Div | Rem => operand,
+                    _ => Bool,
+                }
             }
         };
         Ok(expr.ty)
@@ -536,7 +619,9 @@ impl<'a> Context<'a> {
             return Err(error);
         }
         let mut exclusive = HashMap::new();
-        for (arg, &(param, mutable)) in args.iter_mut().zip(&sig.params) {
+        let mut first = Type::Void;
+        for (i, (arg, &param)) in args.iter_mut().zip(&sig.params).enumerate() {
+            let mutable = matches!(param, Parameter::Mutable(_));
             let actual = match (&mut arg.kind, mutable) {
                 (ExprKind::Mut(var), true) => {
                     let binding = self.writable(var)?;
@@ -564,19 +649,29 @@ impl<'a> Context<'a> {
                 }
                 (_, false) => self.value(arg)?,
             };
-            if param != Type::Void {
-                self.expect(arg.span, param, actual)
-                    .map_err(|e| match sig.definition {
-                        Some(span) => e.related(span, "function declared here"),
-                        None => e,
-                    })?;
-            } else if matches!(actual, Type::Struct(_)) {
-                return Err(Diagnostic::new(
-                    "E0408",
-                    arg.span,
-                    "print accepts an int, bool or str",
-                )
-                .help("Choose a field to print, for example print(player.name)."));
+            if i == 0 {
+                first = actual;
+            }
+            match param {
+                Parameter::Value(ty) | Parameter::Mutable(ty) => {
+                    self.expect(arg.span, ty, actual)
+                        .map_err(|e| match sig.definition {
+                            Some(span) => e.related(span, "function declared here"),
+                            None => e,
+                        })?;
+                }
+                Parameter::SameAsFirst => self.expect(arg.span, first, actual)?,
+                Parameter::Numeric => self.expect_numeric(arg.span, actual, false)?,
+                Parameter::Floating => self.expect_numeric(arg.span, actual, true)?,
+                Parameter::Printable if matches!(actual, Type::Struct(_)) => {
+                    return Err(Diagnostic::new(
+                        "E0408",
+                        arg.span,
+                        "print accepts a number, bool or str",
+                    )
+                    .help("Choose a field to print, for example print(player.name)."));
+                }
+                Parameter::Printable => {}
             }
         }
         if !exclusive.is_empty() {
@@ -586,7 +681,10 @@ impl<'a> Context<'a> {
                 }
             }
         }
-        Ok(sig.ret)
+        Ok(match sig.ret {
+            Returns::Fixed(ty) => ty,
+            Returns::SameAsFirst => first,
+        })
     }
 
     fn unknown_function(&self, name: &Name, arity: usize) -> Diagnostic {
@@ -627,7 +725,10 @@ impl<'a> Context<'a> {
             Diagnostic::new("E0401", span, format!("expected {expected}, found {found}"))
                 .expected(expected, found)
                 .help(match wanted {
+                    Type::Int if actual.is_float() => "For decimal arithmetic, convert the integer with float(...) or f32(...). Use int(...) only to discard a fraction. It traps on non-finite or out-of-range input.",
                     Type::Int => "Use a whole number such as 42.",
+                    Type::F32 => "Use a single-precision literal such as 0.5f32 or convert explicitly with f32(...).",
+                    Type::F64 => "Use a decimal such as 0.5 or convert explicitly with float(...).",
                     Type::Bool => "Use true, false or a comparison such as score > 0.",
                     Type::Str => "Use text in double quotes.",
                     Type::Void => "Remove the return value or declare a return type with ->.",
@@ -671,7 +772,11 @@ fn reject_aliases(expr: &Expr, exclusive: &HashMap<usize, Span>) -> Checked<()> 
                 reject_aliases(e, exclusive)?;
             }
         }
-        ExprKind::Int(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
+        ExprKind::Int(_)
+        | ExprKind::F32(_)
+        | ExprKind::F64(_)
+        | ExprKind::Str(_)
+        | ExprKind::Bool(_) => {}
     }
     Ok(())
 }

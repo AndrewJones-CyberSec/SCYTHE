@@ -198,7 +198,12 @@ fn expression<'a>(e: &'a Expr, sites: &mut Vec<Call<'a>>) {
         }
         ExprKind::Field(inner, _) | ExprKind::Unary(_, inner) => expression(inner, sites),
         ExprKind::Mut(_) => {}
-        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(_) => {}
+        ExprKind::Int(_)
+        | ExprKind::F32(_)
+        | ExprKind::F64(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_)
+        | ExprKind::Var(_) => {}
     }
 }
 
@@ -270,11 +275,11 @@ mod tests {
     fn long_call_chains_do_not_require_a_recursive_graph_walk() {
         use std::fmt::Write;
 
-        let mut source = String::from("fn f0() {}\n");
+        let mut source = String::from("fn link_0() {}\n");
         for i in 1..2048 {
-            writeln!(source, "fn f{i}() {{ f{}() }}", i - 1).unwrap();
+            writeln!(source, "fn link_{i}() {{ link_{}() }}", i - 1).unwrap();
         }
-        source.push_str("test \"last\" { f2047() }");
+        source.push_str("test \"last\" { link_2047() }");
         let program = crate::analyze(&source).unwrap();
         let graph = Graph::new(&program);
         assert_eq!(graph.reachable([Test(0)]).len(), 2048);

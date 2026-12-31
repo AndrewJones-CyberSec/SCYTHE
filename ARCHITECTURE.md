@@ -32,6 +32,19 @@ test passes. [Blood research](docs/blood.md) explains how to separate
 signature, body, ownership and test dependencies when incrementality arrives.
 A fresh build must remain the reference for later cached work.
 
+### Floating-point lowering
+
+The checker chooses widths and overloaded built-ins statically. Literal
+parsing rounds directly to the chosen width. The backend emits exact LLVM
+hexadecimal constants, `float` for Scythe `f32` and `double` for `float`.
+Arithmetic has no fast-math or contraction flags. Comparisons distinguish
+ordered and unordered cases. The min and max intrinsics handle NaN. A
+bitwise tie rule preserves signed zeros in either argument order.
+The compiler branches to a runtime diagnostic for non-finite or out-of-range
+float-to-int input before LLVM `fptosi`, which would otherwise produce poison.
+Remainder can lower to a host math library call. Tests that read floating
+input always run. Deterministic numeric built-ins can reuse passing results.
+
 ### Value layouts and calls
 
 Struct fields have declaration-order indices, checked once and stored on the

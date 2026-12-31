@@ -38,6 +38,21 @@ dependencies. Use `cargo test --locked --offline` after that.
 | [Blood comparison](docs/blood.md) | What Scythe learned from Blood |
 | [Agent instructions](AGENTS.md) and [skill](skills/scythe/SKILL.md) | Rules for coding agents |
 
+## Try a float
+
+```scythe
+fn main() {
+    let metres = 2.5
+    let seconds = 0.5
+    print(metres / seconds)
+}
+```
+
+Save this as `speed.scy` and run `scythe run speed.scy`. It prints `5`.
+A decimal is a native 64-bit `float`. Write `2.5f32` for 32-bit values.
+Use `float(count)` to convert an integer before division. A number's type
+stays fixed, even when you reassign it.
+
 ## Try Reaper
 
 Use a copy so the broken example remains available. Preview is the default.
@@ -84,6 +99,9 @@ workloads with Blood. See [the findings](docs/blood.md).
 | [hello.scy](examples/hello.scy) | Change the greeting and run it again |
 | [player_health.scy](examples/player_health.scy) | Change damage, then run the two assertions |
 | [player.scy](examples/player.scy) | Change a player's health through `damage(mut player, 25)` |
+| [jump.scy](examples/jump.scy) | Change the starting lift or gravity to see a different jump |
+| [learn.scy](examples/learn.scy) | Train a tiny model with two `f32` weights. Compare one round with 64 |
+| [distance.scy](examples/distance.scy) | Enter `1.5 2` and check the straight-line distance is 2.5 |
 | [calculator.scy](examples/calculator.scy) | Enter 21, then 3, then 2 to multiply |
 | [fibonacci.scy](examples/fibonacci.scy) | Print the first twelve terms |
 | [primes.scy](examples/primes.scy) | Find all primes up to 100 |
@@ -98,10 +116,11 @@ scythe run examples/rpg.scy
 ### Current limits
 
 The compiler supports one source file at a time, checked signed integers,
-booleans, literal strings, flat structs and explicit mutable arguments.
-There are no modules, arrays, floating
-point values, package registry or general ownership checker. Only Linux x86-64
+native `f32` and `float` (`f64`), booleans, literal strings, flat structs and
+explicit mutable arguments. There are no modules, arrays, package registry
+or general ownership checker. Only Linux x86-64
 has been verified. Executables require the host C runtime. Invalid numeric
-input and arithmetic overflow stop the program. Runtime testing is process
+input and integer overflow stop the program. Floating-point arithmetic
+follows IEEE 754 and can produce infinity or NaN. Runtime testing is process
 isolation for failures, not a security sandbox. Use the
 [Scythe skill](skills/scythe/SKILL.md) when working with an agent.

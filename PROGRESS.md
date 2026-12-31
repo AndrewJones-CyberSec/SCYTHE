@@ -11,8 +11,29 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
    activate Rust 1.85.1 and Clang 19.1.7. Otherwise see [README](README.md).
 3. Run `cargo test --locked`, then `cargo build --release --locked`. Use
    `target/release/scythe run examples/player_health.scy`.
-4. Next add native floats, test the numeric edge cases and time the
-   expanded [paired workloads](benchmarks/README.md) against Blood.
+4. Next finish Windows verification and time the expanded
+   [paired workloads](benchmarks/README.md) against Blood.
+
+## Float checkpoint after the guidance merge
+
+- Merged `33c5a83` into `dev` in `bc43c94`. Reread the float guidance and
+  updated it for the implemented behavior. The [error index](docs/errors.md)
+  now has a permanent source and execution check in `tests/reference.rs`.
+  Float decimal syntax adds five IDs. E0214 guards invalid float tokens
+  inside the parser. The lexer usually diagnoses malformed source earlier.
+- Implemented native `f32` and `float` (`f64`), scientific notation, math
+  built-ins, decimal input, precise printing and guarded conversions.
+  Kept round-trip output without forcing `.0` or claiming shortest output.
+  This avoids a second formatting library. For example, `1.0` prints as `1`.
+- `cargo test --locked --offline` passed 103 checks in each profile. Run `scythe run` on
+  `examples/jump.scy`, `examples/learn.scy` and `examples/distance.scy`.
+  The model predicted 6.99999905 for the held-out target 7.
+- `python3 benchmarks/compare.py --verify-only` passed 10 tests and 19
+  rejections per language with Blood 0.0.28, including actual invalid
+  conversion probes. `python3 benchmarks/float_oracle.py --seed 15123`
+  matched 46,224 results per build mode using a separate C11 oracle.
+  A graph stress test originally used `f32` as a function name. Its helpers
+  now use `link_` so they cannot shadow the built-in conversion.
 
 ## Guidance branch review
 

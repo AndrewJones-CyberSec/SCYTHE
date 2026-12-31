@@ -31,8 +31,12 @@ Use `let` for initialized, statically typed locals. Use explicit parameter and
 result types, braces and a newline between simple statements. Pass an integer
 to `random` for an exclusive upper bound. Structs have scalar fields. Write
 `mut` on both the parameter and its argument to change a caller's variable.
-See [player.scy](../../examples/player.scy). `print` takes one value. Avoid
-floating point, string concatenation, array syntax and imports in this version.
+See [player.scy](../../examples/player.scy). `print` takes one value. Use `float` (`f64`) with decimal literals or `f32` with literals like `0.5f32`.
+Use `float(count)` or `f32(count)` before mixing in integers. Truncating
+`int(x)` stops on non-finite or out-of-range input. Use `is_finite(x)` for
+computed results and a suitable tolerance in numeric tests. See
+[jump.scy](../../examples/jump.scy) and [learn.scy](../../examples/learn.scy).
+Avoid string concatenation, array syntax and imports in this version.
 
 ## Inspect and fix
 

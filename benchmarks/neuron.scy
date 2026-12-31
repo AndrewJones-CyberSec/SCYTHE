@@ -1,0 +1,40 @@
+fn relu(signal: f32) -> f32 {
+    if signal > 0.0f32 { return signal }
+    return 0.0f32
+}
+
+fn classify(samples: int) -> int {
+    let x: f32 = -1.0f32
+    let count: int = 0
+    let index: int = 0
+    while index < samples {
+        let left = relu(x * -1.3f32 + 0.1f32)
+        let right = relu(x * 1.7f32 - 0.2f32)
+        let score = left * 0.625f32 + right * 0.875f32
+        if score >= 0.5f32 {
+            count += 1
+        }
+        x = x + 0.0078125f32
+        if x >= 1.0f32 {
+            x = -1.0f32
+        }
+        index += 1
+    }
+    return count
+}
+
+fn main() {
+    print(classify(read_int()))
+}
+
+test "single precision activation" {
+    assert classify(0) == 0
+    assert classify(1) == 1
+    assert classify(256) == 129
+    assert classify(257) == 130
+    assert relu(-0.5f32) == 0.0f32
+    let x: f32 = 4097.0f32
+    assert x * x - 16785408.0f32 == 0.0f32
+    assert x % 2.0f32 == 1.0f32
+    assert sqrt(9.0f32) == 3.0f32
+}

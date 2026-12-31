@@ -18,13 +18,16 @@ requires fresh passing tests that exercise every edited expression.
 | E0102 | Zero byte inside a string | Remove the byte |
 | E0103 | Unknown escape in a string | Use `\n`, `\t`, `\r`, `\"` or `\\` |
 | E0104 | String has no closing quote | Close it on the same line |
+| E0105 | Incomplete decimal | Use `0.5` or `5.0`. Ranges use `..` or `..=` |
+| E0106 | Missing exponent digits | Complete the exponent as in `4e-5` |
+| E0107 | Invalid numeric suffix | Use `f32` or `f64`, or omit it |
 
 ## Syntax
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | E0201 | A different token was expected | Read the expected and found values |
-| E0202 | Not a type | Use `int`, `bool`, `str` or a declared struct. A result can also be `void` |
+| E0202 | Not a type | Use `int`, `float` (`f64`), `f32`, `bool`, `str` or a declared struct. A result can also be `void` |
 | E0203 | Integer too large | Stay within the signed 64-bit range |
 | E0204 | Statement did not end | Start a new line or add `;` |
 | E0205 | Invalid assignment target | Assign to a variable or one of its fields. Use `==` to compare |
@@ -34,9 +37,11 @@ requires fresh passing tests that exercise every edited expression.
 | E0209 | Test name blank or contains control characters | Give the test a readable name |
 | E0210 | Missing `}` | Close the block shown in the note |
 | E0211 | Struct name starts with a lowercase letter or underscore | Start it with `A` to `Z` |
-| E0212 | Struct used as a field type | Not supported yet. Use `int`, `bool` or `str` fields |
+| E0212 | Struct used as a field type | Not supported yet. Use a numeric, `bool` or `str` field |
 | E0213 | More tokens follow the variable in a `mut` argument | Pass a whole variable, as in `damage(mut player, 25)` |
-| E0214 | Decimal number | Not supported yet. Use a whole number |
+| E0214 | Invalid float token | Defensive parser error. Malformed source normally gets E0105, E0106 or E0107 from the lexer |
+| E0215 | Literal overflows its width | Use a smaller value or a wider type |
+| E0216 | Nonzero literal rounds to zero | Check the exponent and precision |
 
 ## Names
 
@@ -86,7 +91,7 @@ requires fresh passing tests that exercise every edited expression.
 
 A standalone executable reports these on standard error and exits with status 1.
 `scythe run --json` captures that stream in `stderr`.
-Arithmetic and assertion failures include the line. Input and `random` failures
+Arithmetic, conversion and assertion failures include the line. Input and `random` failures
 do not.
 
 | Message | Cause |
@@ -98,6 +103,11 @@ do not.
 | `expected a decimal integer` | `read_int` found other text |
 | `unexpected character after integer` | Input such as `12abc` |
 | `integer input is out of range` | The number did not fit in 64 bits |
+| `expected a float but input ended` | `read_float` found no token |
+| `expected a decimal float` | A token included unsupported characters or invalid decimal syntax |
+| `float input exceeds 255 bytes` | Supply a shorter token |
+| `float input is out of range` | The value overflowed or a nonzero input rounded to zero |
+| `cannot convert a non-finite or out-of-range float to int` | Check finiteness and [conversion bounds](../LANGUAGE_SPEC.md#floating-point) before `int(x)` |
 | `random requires a positive upper bound` | `random` was given zero or less |
 
 Very deep recursion can exhaust the stack. The process may terminate without

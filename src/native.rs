@@ -56,7 +56,8 @@ impl Binary {
             "app",
         ]);
         if cfg!(target_os = "linux") {
-            args.arg("-Wl,--gc-sections");
+            // LLVM may lower a floating remainder to fmod/fmodf.
+            args.args(["-Wl,--gc-sections", "-lm"]);
         }
         if let Some(driver) = test_driver {
             fs::write(work.path().join("test_main.o"), driver)?;

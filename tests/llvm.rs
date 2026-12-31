@@ -105,15 +105,24 @@ fn int_main_returns_the_program_status() {
     assert_eq!(result.stdout, b"42\n");
 }
 
-fn arithmetic(f: &Fixture, operation: i64, a: i64, b: i64) -> Output {
-    let mut program = Command::new(f.dir.join("arithmetic"))
+fn run_binary(f: &Fixture, name: &str, input: &str) -> Output {
+    let mut program = Command::new(f.dir.join(name))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    writeln!(program.stdin.take().unwrap(), "{operation} {a} {b}").unwrap();
+    program
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
     program.wait_with_output().unwrap()
+}
+
+fn arithmetic(f: &Fixture, operation: i64, a: i64, b: i64) -> Output {
+    run_binary(f, "arithmetic", &format!("{operation} {a} {b}\n"))
 }
 
 #[test]
@@ -332,5 +341,172 @@ fn reaper_tracks_calls_in_constructors_field_assignments_and_field_reads() {
             .find(|e| e["before"] == before)
             .unwrap();
         assert_eq!(edit["exercised_by"], serde_json::json!(tests));
+    }
+}
+
+#[test]
+fn floats_keep_their_width_through_arithmetic_calls_and_borrowed_fields() {
+    run_both(
+        r#"
+        struct Motion { pos: float, speed: f32 }
+        fn advance(mut motion: Motion, dt: f64) {
+            motion.pos += f64(motion.speed) * dt
+            motion.speed -= 0.25f32
+        }
+        fn main() {
+            let x = read_float()
+            let f = f32(x)
+            assert x + 2.5 == -10.0 && f + 2.5f32 == -10.0f32
+            assert x - 1.5 == -14.0 && f - 1.5f32 == -14.0f32
+            assert x / 2.0 == -6.25 && f / 2.0f32 == -6.25f32
+            assert x % 4.0 == -0.5 && f % 4.0f32 == -0.5f32
+            assert sqrt(abs(f * 2.0f32)) == 5.0f32
+            assert sqrt(abs(x * 2.0)) == 5.0
+            assert f32(16777217) == 16777216.0f32
+            assert float(16777217) == 16777217.0
+            assert f64(f32(0.1)) != 0.1
+            assert f32(f64(0.1f32)) == 0.1f32
+            assert int(x) == -12 && int(f) == -12
+            let motion = Motion { speed: f, pos: 15.0 }
+            advance(mut motion, 0.5)
+            print(motion.pos)
+            print(motion.speed)
+        }"#,
+        "-1.25E+1\n",
+        "8.75\n-12.75\n",
+    );
+}
+
+#[test]
+fn ieee_comparisons_special_values_and_signed_zero_ties() {
+    for width in ["f32", "f64"] {
+        let src = format!(
+            r#"
+            fn main() {{
+                let zero = {width}(read_float())
+                let one = {width}(1)
+                let inf = one / zero
+                let nan = zero / zero
+                assert is_finite(zero) && is_finite(one)
+                assert inf > one && -inf < zero && !is_finite(-inf)
+                assert !is_nan(inf) && is_nan(nan) && !is_finite(nan)
+                assert nan != nan && !(nan == nan)
+                assert !(nan <= zero) && !(zero > nan) && !(nan >= one) && !(one < nan)
+                assert is_nan(sqrt(-one)) && is_nan(one % zero)
+                assert min(nan, one) == one && min(one, nan) == one
+                assert max(nan, one) == one && max(one, nan) == one
+                assert is_nan(min(nan, nan)) && is_nan(max(nan, nan))
+                assert one / min(zero, -zero) == -inf
+                assert one / min(-zero, zero) == -inf
+                assert one / max(zero, -zero) == inf
+                assert one / max(-zero, zero) == inf
+                assert one / abs(-zero) == inf
+                print(-zero)
+                print(nan)
+                print(sqrt(-one))
+            }}"#
+        );
+        run_both(&src, "0\n", "-0\nnan\nnan\n");
+    }
+}
+
+#[test]
+fn float_to_int_accepts_the_lower_bound_and_traps_outside_the_half_open_range() {
+    let f = Fixture::new(
+        "fn main() {
+            let op = read_int()
+            let x = read_float()
+            if op == 1 { print(int(x)) }
+            if op == 2 { print(int(f32(x))) }
+            if op == 3 { print(int(1.0 / x)) }
+            if op == 4 { print(int(f32(x / x))) }
+        }",
+    );
+    for flags in [&["-o", "cast"][..], &["-o", "cast", "--release"][..]] {
+        success(f.cli("build", flags));
+        for (input, expected) in [
+            ("1 -9223372036854775808", i64::MIN),
+            ("2 -9223372036854775808", i64::MIN),
+            ("1 9223372036854774784", 9223372036854774784),
+            ("2 9223371487098961920", 9223371487098961920),
+            ("1 -0.999", 0),
+            ("2 1.999", 1),
+        ] {
+            assert_eq!(
+                success(run_binary(&f, "cast", input)),
+                format!("{expected}\n")
+            );
+        }
+        for (input, line) in [
+            ("1 -9223372036854777856", 4),
+            ("1 9223372036854775808", 4),
+            ("2 -9223373136366403584", 5),
+            ("2 9223372036854775808", 5),
+            ("2 1e100", 5),
+            ("3 0", 6),
+            ("3 -0", 6),
+            ("4 0", 7),
+        ] {
+            let result = run_binary(&f, "cast", input);
+            assert_eq!(result.status.code(), Some(1), "{input}: {result:?}");
+            assert!(result.stdout.is_empty());
+            assert_eq!(String::from_utf8(result.stderr).unwrap(), format!("runtime error on line {line}: cannot convert a non-finite or out-of-range float to int\n"));
+        }
+    }
+}
+
+#[test]
+fn read_float_requires_a_whole_finite_decimal_token_and_prints_round_trip_digits() {
+    let f = Fixture::new("fn main() { let x = read_float(); print(x); print(f32(x)) }");
+    for flags in [&["-o", "decimal"][..], &["-o", "decimal", "--release"][..]] {
+        success(f.cli("build", flags));
+        for input in [
+            "",
+            ".",
+            "+",
+            "e3",
+            "0x10",
+            "NaN",
+            "-Infinity",
+            "0.5f",
+            "1.3.5",
+            "1E-",
+            "3\0",
+            "3e309",
+            "1e-999",
+            "-.1e-500",
+            &"0".repeat(256),
+        ] {
+            let result = run_binary(&f, "decimal", input);
+            assert_eq!(result.status.code(), Some(1), "{input}: {result:?}");
+            assert!(result.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&result.stderr).contains("float"));
+        }
+        for input in [
+            "0.1",
+            "-0",
+            "-0e-900",
+            "5.",
+            "+.125E+2",
+            "5e-324",
+            "1e-45",
+            "1.7976931348623157e308",
+            "2.2250738585072014e-308",
+            "1.0000000000000002",
+            &"0".repeat(255),
+        ] {
+            let got = success(run_binary(&f, "decimal", input));
+            let mut lines = got.lines();
+            let value = input.parse::<f64>().unwrap();
+            let wide = lines.next().unwrap().parse::<f64>().unwrap();
+            let narrow = lines.next().unwrap().parse::<f32>().unwrap();
+            assert_eq!(wide.to_bits(), value.to_bits(), "{input} -> {wide}");
+            assert_eq!(
+                narrow.to_bits(),
+                (value as f32).to_bits(),
+                "{input} -> {narrow}"
+            );
+            assert_eq!(lines.next(), None);
+        }
     }
 }
