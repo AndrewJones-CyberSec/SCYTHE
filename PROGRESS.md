@@ -11,9 +11,43 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
    activate Rust 1.85.1 and Clang 19.1.7. Otherwise see [README](README.md).
 3. Run `cargo test --locked`, then `cargo build --release --locked`. Use
    `target/release/scythe run examples/player_health.scy`.
-4. Run the final paired timings including long inputs. Test the [Windows
-   guide](docs/windows.md) on a native Windows x64 system when available.
-   Continue in [roadmap order](ROADMAP.md).
+4. Test the [Windows guide](docs/windows.md) on a native Windows x64
+   system when available. Continue in [roadmap order](ROADMAP.md).
+   The next tool milestone is 0.0.2. Start with an explanation for a real
+   diagnostic and a regression case for each new Reaper rule.
+
+## Paired release measurements
+
+- Tested a clean checkout state at `6ce67f6` with
+  `python3 benchmarks/compare.py --runs 6 --runtime-runs 24 --long-runs 6 --json`.
+  All reference answers, test selections, expected failures and repair
+  probes matched the recorded expectations. See [results and spread](benchmarks/RESULTS.md)
+  and [raw samples](benchmarks/results-6ce67f6.json).
+- Reran `python3 benchmarks/differential.py --seed N` with 2027, 0,
+  8234 and 10107. Both compilers matched all 21,229 generated answers
+  per mode, including repeated cases. Linux debug and release suites
+  again passed 105 tests each. Clippy and formatting passed.
+- Median fresh builds took 136–192 ms for Scythe and 2,871–3,317 ms
+  for Blood. The compilers implement different amounts of checking.
+  Scythe had the lower native median in three of five workloads at each
+  input size. Player ran in 101.05 vs 100.01 ms and 948.30 vs 989.90 ms
+  on the larger inputs. The difference changed direction. Retain the
+  current struct layout. Physics took 15.5% and 8.6% longer, with Scythe
+  first in only 4/24 and 1/6 pairs. Inspect the generated floating-point
+  loop on a quiet machine before changing optimizations. The longer
+  neuron run also took 5.9% longer, with three wins each.
+- Run `python3 benchmarks/report.py benchmarks/results-6ce67f6.json` to
+  recheck inputs and summaries. Use the same compiler build when reproducing
+  the raw binary hashes. The results do not establish a universal winner.
+- The Linux x64 archive contains all eleven prebuilt examples. Verified
+  the extracted RPG ending, distance input, jump, both model tests and
+  a covered field repair. Both archives passed `sha256sum --check SHA256SUMS.txt`
+  in `/workspace/shared`. The Windows tests below used Wine 10 on Linux.
+- Windows portable preview `6ce67f6` includes the compiler, examples, native
+  demos and an x64 LLVM-MinGW subset. Extracted into a separate path with
+  spaces, removed toolchain overrides, executed the RPG launcher, built and
+  ran the jump, passed model tests and applied a covered field edit to a
+  disposable copy. Previews are local workspace files, with no public release.
 
 ## Windows and Player performance
 

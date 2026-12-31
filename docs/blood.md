@@ -1,7 +1,10 @@
 # What Scythe can learn from Blood
 
 This is a source review of [anomalyco/blood at ff0495d](https://github.com/anomalyco/blood/tree/ff0495dc3c1fca622eb82e8f1429506337dc5e13).
-No compiler timings were reproduced. Scythe will have an original implementation.
+The original review studied the source. The [paired measurements](../benchmarks/RESULTS.md)
+use the official Blood release and Scythe's independent implementation on
+the same host. The [Player experiment](../benchmarks/PLAYER_UNROLL.md)
+checks the effect of loop unrolling separately.
 
 ## Make an edit cheap
 

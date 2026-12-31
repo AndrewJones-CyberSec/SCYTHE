@@ -1,5 +1,11 @@
 # Compare Scythe with Blood
 
+[See all paired medians and spreads](RESULTS.md) or inspect the
+[raw samples from `6ce67f6`](results-6ce67f6.json). Recompute the tables
+and check that the reference answers, medians and ranges still match with
+`python3 benchmarks/report.py benchmarks/results-6ce67f6.json`. The report
+uses Python's exclusive quartile calculation.
+
 Run these checks on a quiet Linux host with Python 3.11+, Git, a release build
 of Scythe, Clang 16+ and [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28).
 Verify the Blood archive against the release's SHA256SUMS.txt before extracting.

@@ -47,6 +47,7 @@ dependencies. Use `cargo test --locked --offline` after that.
 | [Progress](PROGRESS.md) | What works today and how it was checked |
 | [Guidance](docs/guidance.md) | Pitfalls and open questions for upcoming features |
 | [Blood comparison](docs/blood.md) | What Scythe learned from Blood |
+| [Measurements](benchmarks/RESULTS.md) | Paired build and runtime measurements with spread |
 | [Agent instructions](AGENTS.md) and [skill](skills/scythe/SKILL.md) | Rules for coding agents |
 
 ## Try a float

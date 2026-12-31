@@ -85,7 +85,7 @@ edit, compile, run and repair cycle over adding commands.
 - [x] Support native 32-bit and 64-bit floating point. Check literals,
       conversions, IEEE behavior, game movement and an AI calculation.
       See [floating point guidance](docs/guidance.md#floating-point).
-- [ ] Compare matching work against Blood and retain raw measurements.
+- [x] Compare matching work against Blood and retain [raw measurements](benchmarks/results-6ce67f6.json).
 
 ## Design notes from the documentation review
 
@@ -108,7 +108,7 @@ The reasoning is in [docs/guidance.md](docs/guidance.md).
       portable diagnostics for stack exhaustion.
 - [ ] Let a program choose the seed for `random`, so game tests and replays can
       repeat a run. Calls without a seed can stay as they are.
-- [ ] Report the spread beside each benchmark median and add longer runs.
+- [x] Report the spread beside each benchmark median and add longer runs.
 
 See [open decisions](docs/guidance.md#open-decisions) for additional context.
 
