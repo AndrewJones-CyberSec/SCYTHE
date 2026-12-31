@@ -88,6 +88,12 @@ fn pure(graph: &Graph<'_>, owner: Definition) -> bool {
 /// A reachable body change invalidates a test even when the function's
 /// signature is unchanged. Cycles are handled by the graph's iterative walk.
 fn keys(program: &Program, source: &str, context: &Hasher) -> Vec<Option<Hash>> {
+    // A type layout change can affect a transitive call even if the
+    // corresponding function source is identical. Invalidate conservatively.
+    let mut context = context.clone();
+    for def in &program.structs {
+        context.update(digest(source, def.span).as_bytes());
+    }
     let graph = Graph::new(program);
     let functions: Vec<_> = program
         .functions

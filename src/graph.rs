@@ -150,6 +150,7 @@ fn collect<'a>(body: &'a Block, sites: &mut Vec<Call<'a>>) {
         match &statement.kind {
             StmtKind::Let(_, _, e)
             | StmtKind::Assign(_, e)
+            | StmtKind::SetField(_, _, e, _)
             | StmtKind::Expr(e)
             | StmtKind::Assert(e)
             | StmtKind::Return(Some(e)) => expression(e, sites),
@@ -190,7 +191,13 @@ fn expression<'a>(e: &'a Expr, sites: &mut Vec<Call<'a>>) {
             expression(a, sites);
             expression(b, sites);
         }
-        ExprKind::Unary(_, inner) => expression(inner, sites),
+        ExprKind::Construct(_, members) => {
+            for (_, value) in members {
+                expression(value, sites);
+            }
+        }
+        ExprKind::Field(inner, _) | ExprKind::Unary(_, inner) => expression(inner, sites),
+        ExprKind::Mut(_) => {}
         ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(_) => {}
     }
 }

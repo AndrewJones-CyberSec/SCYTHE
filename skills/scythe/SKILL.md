@@ -28,7 +28,9 @@ test "points include the bonus" {
 
 Use `let` for initialized, statically typed locals. Use explicit parameter and
 result types, braces and a newline between simple statements. Pass an integer
-to `random` for an exclusive upper bound. `print` takes one value. Avoid
+to `random` for an exclusive upper bound. Structs have scalar fields. Write
+`mut` on both the parameter and its argument to change a caller's variable.
+See [player.scy](../../examples/player.scy). `print` takes one value. Avoid
 floating point, string concatenation, array syntax and imports in this version.
 
 ## Inspect and fix
@@ -41,7 +43,7 @@ floating point, string concatenation, array syntax and imports in this version.
    use sites and `dependencies FILE.scy NAME` for transitively called functions.
    Prefix each command with `scythe`. Use `--json` for machine consumption.
 3. With trusted source, use `scythe repair FILE.scy --dry-run --json` on
-   function spelling, closing parenthesis or transposed comparison errors.
+   function spelling, field reads, missing `)` or transposed comparisons.
    Review the changes. Check `verified` and the `exercised_by` list for every
    edit. A successful preview can contain an unverified suggestion.
 4. Use `scythe repair FILE.scy --apply` only when authorized to modify source.

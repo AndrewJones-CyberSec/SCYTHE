@@ -114,6 +114,7 @@ impl Diagnostic {
             Some("E04") => "type",
             Some("E05") => "control_flow",
             Some("E06") => "entry_point",
+            Some("E07") => "mutation",
             _ => "compiler",
         }
     }

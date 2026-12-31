@@ -1,0 +1,20 @@
+struct Player {
+    health: int
+    name: str
+}
+
+fn alive(player: Player) -> bool {
+    return player.healht > 0
+}
+
+fn main() {
+    let player = Player { health: 100, name: "Andrew" }
+    print(alive(player))
+}
+
+test "check the health boundary" {
+    let player = Player { name: "Andrew", health: 1 }
+    assert alive(player)
+    player.health -= 1
+    assert !alive(player)
+}

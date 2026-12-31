@@ -64,8 +64,10 @@ impl<'a> Lexer<'a> {
                     self.pos += 1;
                 }
                 match &self.source[start..self.pos] {
-                    "fn" | "let" | "if" | "else" | "while" | "for" | "in" | "return" | "break"
-                    | "continue" | "test" | "assert" | "true" | "false" => Kind::Keyword,
+                    "fn" | "struct" | "mut" | "let" | "if" | "else" | "while" | "for" | "in"
+                    | "return" | "break" | "continue" | "test" | "assert" | "true" | "false" => {
+                        Kind::Keyword
+                    }
                     _ => Kind::Name,
                 }
             }
@@ -85,15 +87,14 @@ impl<'a> Lexer<'a> {
                     | [b'+' | b'-' | b'*' | b'/' | b'%' | b'!' | b'<' | b'>' | b'=', b'=', ..]
                     | [b'&', b'&', ..]
                     | [b'|', b'|', ..] => 2,
-                    [b'(' | b')' | b'{' | b'}' | b',' | b':' | b';' | b'=' | b'!' | b'+' | b'-'
-                    | b'*' | b'/' | b'%' | b'<' | b'>', ..] => 1,
+                    [b'.' | b'(' | b')' | b'{' | b'}' | b',' | b':' | b';' | b'=' | b'!' | b'+'
+                    | b'-' | b'*' | b'/' | b'%' | b'<' | b'>', ..] => 1,
                     _ => {
                         let ch = self.source[start..].chars().next().unwrap();
                         let help = match ch {
                             '&' => "Use && to combine two conditions.",
                             '|' => "Use || to accept either condition.",
                             '\'' => "Write strings between double quotes.",
-                            '.' => "Use .. or ..= for integer ranges. Decimal numbers are not supported.",
                             _ => "Use letters A-Z or a-z, digits and underscores in names.",
                         };
                         return Err(Diagnostic::new(
@@ -198,9 +199,10 @@ mod tests {
 
     #[test]
     fn longest_operator_wins() {
-        let mut lexer = Lexer::new("0..=5 1..2 !== => -> >= && || /= // end");
+        let mut lexer = Lexer::new("p.x 0..=5 1..2 !== => -> >= && || /= // end");
         for expected in [
-            "0", "..=", "5", "1", "..", "2", "!=", "=", "=>", "->", ">=", "&&", "||", "/=", "",
+            "p", ".", "x", "0", "..=", "5", "1", "..", "2", "!=", "=", "=>", "->", ">=", "&&",
+            "||", "/=", "",
         ] {
             assert_eq!(lexer.next().unwrap().text, expected);
         }

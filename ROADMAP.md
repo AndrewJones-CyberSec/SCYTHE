@@ -74,13 +74,21 @@ edit, compile, run and repair cycle over adding commands.
 - [x] Build and run Hello World, calculator, Fibonacci, primes, a guessing
       game and a text RPG. Add input and any required language features for
       interactive examples. Include broken examples with expected diagnostics.
-- [ ] Document installation, examples, limitations, measurements and actual
+- [x] Document installation, examples, limitations, measurements and actual
       test results. Expand AGENTS.md and write `skills/scythe/SKILL.md`
       against the real CLI. Compare verified behavior with [Blood](docs/blood.md).
 
+## Next priority for AI and games
+
+- [x] Implement flat structs, named fields, value copies, explicit `mut`
+      parameters and checks for exclusive use. Run the original Player demo.
+- [ ] Support native 32-bit and 64-bit floating point. Check literals,
+      conversions, IEEE behavior, game movement and an AI calculation.
+      Compare matching work against Blood and publish raw local results here.
+
 ## Reaper acceptance criteria
 
-Start offline with three candidate rules. Correct a unique misspelled function
+The first four rules work offline. Fix a unique field read spelling mistake. Correct a unique misspelled function
 name, close an unambiguous missing parenthesis and correct a transposed
 comparison operator such as `=>` in a comparison context. Decline ambiguous
 matches. Never rewrite text inside comments or string literals for these rules.
@@ -121,7 +129,7 @@ so later work can reuse the compiler's type and definition information.
 | Target | Work |
 | --- | --- |
 | 0.0.2 | Extend Reaper, error explanations, formatting, linting and beginner guides |
-| 0.0.3 | Structures, arrays, vectors, maps, modules, richer strings and pattern matching |
+| 0.0.3 | Nested structures, arrays, vectors, maps, modules, richer strings and pattern matching |
 | 0.0.4 | Ownership and borrowing checks, explicit mutation and moves, safe resource handling |
 | 0.0.5 | Track definitions, callers, types, settings, artifacts and test dependencies. Prove cached and clean results agree |
 | 0.0.6 | Optimize LLVM release output, profile bottlenecks and evaluate a fast development backend |

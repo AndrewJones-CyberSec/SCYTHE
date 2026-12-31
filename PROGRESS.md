@@ -11,8 +11,21 @@ and verified pushes to `dev` only. Never merge into `main` without approval.
    activate Rust 1.85.1 and Clang 19.1.7. Otherwise see [README](README.md).
 3. Run `cargo test --locked`, then `cargo build --release --locked`. Use
    `target/release/scythe run examples/player_health.scy`.
-4. Next time the matched workloads against Blood and finish the remaining
-   [release checks](ROADMAP.md). Preserve an editable working demo.
+4. Next add native floats, test the numeric edge cases and time the
+   expanded [paired workloads](benchmarks/README.md) against Blood.
+
+## Player checkpoint
+
+- The original [Player program](examples/player.scy) prints 75. Its two tests
+  pass. Flat structs, explicit `mut` arguments, field reads and writes, and
+  struct queries work. Reaper now verifies unique field read corrections.
+- `cargo test --locked --offline` and its `--release` variant passed 80 tests
+  each. Formatting and Clippy with warnings denied passed. The paired checks
+  passed eight tests and rejected twelve invalid programs per compiler.
+- At commit `19c70d0`, six alternating builds and 24 executions per language
+  gave median runtimes of 97.46 ms for Scythe vs 98.94 ms for Blood on primes
+  and 121.79 vs 134.35 ms on the integer game loop. Rerun after extending
+  the suite. These small samples include startup and can vary by host load.
 
 ## Playable examples
 

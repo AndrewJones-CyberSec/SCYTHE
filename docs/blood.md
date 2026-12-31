@@ -74,8 +74,8 @@ This release binary and the source checkout above are separate revisions.
 
 | Same experiment | Scythe | Blood |
 | --- | --- | --- |
-| Paired language tests | 7 passed | 7 passed |
-| Invalid syntax and types | 5 rejected | 5 rejected |
+| Paired language tests | 8 passed | 8 passed |
+| Invalid syntax and types | 12 rejected | 12 rejected |
 | Release arithmetic traps | 8 detected | 8 detected |
 | Change a recursive helper | 1 test reran and failed, 4 cached | 1 test reran and failed, 4 cached |
 | Empty test selection | Exit 2 | Exit 2 |

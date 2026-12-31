@@ -1,0 +1,31 @@
+struct Player {
+    health: int
+    name: str
+}
+
+fn damage(mut player: Player, amount: int) {
+    player.health = max(0, player.health - amount)
+}
+
+fn main() {
+    let player = Player {
+        health: 100,
+        name: "Andrew"
+    }
+
+    damage(mut player, 25)
+    print(player.health)
+}
+
+test "damage changes health and preserves the name" {
+    let player = Player { name: "Andrew", health: 100 }
+    damage(mut player, 25)
+    assert player.health == 75
+    assert player.name == "Andrew"
+}
+
+test "health cannot go below zero" {
+    let player = Player { health: 10, name: "Rin" }
+    damage(mut player, 20)
+    assert player.health == 0
+}

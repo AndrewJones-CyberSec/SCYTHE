@@ -6,7 +6,7 @@ type Checked<T> = Result<T, Diagnostic>;
 
 #[derive(Debug)]
 struct Signature {
-    params: Vec<Type>,
+    params: Vec<(Type, bool)>,
     ret: Type,
     definition: Option<Span>,
 }
@@ -28,7 +28,7 @@ fn builtins() -> Signatures {
         (
             name.to_owned(),
             Signature {
-                params,
+                params: params.into_iter().map(|ty| (ty, false)).collect(),
                 ret,
                 definition: None,
             },
@@ -43,7 +43,16 @@ pub(crate) fn is_builtin(name: &str) -> bool {
 
 pub fn check(program: &mut Program) -> Checked<()> {
     let mut signatures = builtins();
+    let types = Types::new(&program.structs)?;
     for f in &program.functions {
+        if let Some(&struct_id) = types.names.get(f.name.text.as_str()) {
+            return Err(Diagnostic::new(
+                "E0301",
+                f.name.span,
+                "a function cannot share its name with a struct",
+            )
+            .related(types.defs[struct_id].name.span, "struct declared here"));
+        }
         if let Some(previous) = signatures.get(&f.name.text) {
             return Err(duplicate("function", &f.name, previous.definition));
         }
@@ -60,16 +69,21 @@ pub fn check(program: &mut Program) -> Checked<()> {
         signatures.insert(
             f.name.text.clone(),
             Signature {
-                params: f.params.iter().map(|p| p.1).collect(),
+                params: f
+                    .params
+                    .iter()
+                    .map(|(name, ty)| (*ty, name.mutable))
+                    .collect(),
                 ret: f.ret,
                 definition: Some(f.name.span),
             },
         );
     }
     for f in &mut program.functions {
-        let mut context = Context::new(&signatures, f.ret);
+        let mut context = Context::new(&signatures, &types, f.ret);
         for (name, ty) in &mut f.params {
-            context.bind(name, *ty, true)?;
+            let writable = name.mutable || !matches!(ty, Type::Struct(_));
+            context.bind(name, *ty, writable)?;
         }
         let stops = context.block(&mut f.body)?;
         if !stops && f.ret != Type::Void {
@@ -78,12 +92,13 @@ pub fn check(program: &mut Program) -> Checked<()> {
                 f.name.span,
                 format!(
                     "'{}' can finish without returning a value of type {}",
-                    f.name.text, f.ret
+                    f.name.text,
+                    f.ret.label(types.defs)
                 ),
             )
             .help(format!(
                 "Return a value of type {} on every path, including after loops.",
-                f.ret
+                f.ret.label(types.defs)
             )));
         }
     }
@@ -92,7 +107,7 @@ pub fn check(program: &mut Program) -> Checked<()> {
         if let Some(old) = tests.insert(test.name.text.clone(), test.name.span) {
             return Err(duplicate("test", &test.name, Some(old)));
         }
-        Context::new(&signatures, Type::Void).block(&mut test.body)?;
+        Context::new(&signatures, &types, Type::Void).block(&mut test.body)?;
     }
     Ok(())
 }
@@ -120,6 +135,66 @@ fn duplicate(what: &str, name: &Name, previous: Option<Span>) -> Diagnostic {
     }
 }
 
+/// Newly declared types live in a single file-wide namespace. Layout is
+/// declaration order, even if an initializer lists fields in a different order.
+struct Types<'a> {
+    defs: &'a [StructDef],
+    names: HashMap<&'a str, usize>,
+    fields: Vec<HashMap<&'a str, usize>>,
+}
+
+impl<'a> Types<'a> {
+    fn new(defs: &'a [StructDef]) -> Checked<Self> {
+        let mut names = HashMap::new();
+        let mut fields = Vec::new();
+        for (id, def) in defs.iter().enumerate() {
+            if let Some(prev) = names.insert(def.name.text.as_str(), id) {
+                return Err(duplicate("struct", &def.name, Some(defs[prev].name.span)));
+            }
+            if def.fields.is_empty() {
+                return Err(Diagnostic::new(
+                    "E0404",
+                    def.name.span,
+                    "a struct needs at least one field",
+                ));
+            }
+            let mut indices = HashMap::new();
+            for (slot, (name, _)) in def.fields.iter().enumerate() {
+                if let Some(prev) = indices.insert(name.text.as_str(), slot) {
+                    return Err(duplicate("field", name, Some(def.fields[prev].0.span)));
+                }
+            }
+            fields.push(indices);
+        }
+        Ok(Self {
+            defs,
+            names,
+            fields,
+        })
+    }
+
+    fn field(&self, ty: Type, name: &mut Name) -> Checked<Type> {
+        let Type::Struct(id) = ty else {
+            return Err(Diagnostic::new(
+                "E0405",
+                name.span,
+                format!("a value of type {ty} has no fields"),
+            ));
+        };
+        let def = &self.defs[id];
+        let Some(&index) = self.fields[id].get(name.text.as_str()) else {
+            return Err(Diagnostic::new(
+                "E0305",
+                name.span,
+                format!("'{}' has no field '{}'", def.name.text, name.text),
+            )
+            .related(def.name.span, "struct declared here"));
+        };
+        name.id = index;
+        Ok(def.fields[index].1)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Binding {
     ty: Type,
@@ -130,6 +205,7 @@ struct Binding {
 
 struct Context<'a> {
     functions: &'a Signatures,
+    types: &'a Types<'a>,
     scopes: Vec<HashMap<String, Binding>>,
     next: usize,
     ret: Type,
@@ -137,9 +213,10 @@ struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
-    fn new(functions: &'a Signatures, ret: Type) -> Self {
+    fn new(functions: &'a Signatures, types: &'a Types<'a>, ret: Type) -> Self {
         Self {
             functions,
+            types,
             scopes: vec![HashMap::new()],
             next: 0,
             ret,
@@ -181,6 +258,29 @@ impl<'a> Context<'a> {
         .help("Check the spelling or use let to define it before this line."))
     }
 
+    fn writable(&self, name: &mut Name) -> Checked<Binding> {
+        let binding = self.resolve(name)?;
+        if binding.writable {
+            return Ok(binding);
+        }
+        if matches!(binding.ty, Type::Struct(_)) {
+            return Err(Diagnostic::new(
+                "E0701",
+                name.span,
+                format!("'{}' is a read-only struct parameter", name.text),
+            )
+            .related(binding.span, "parameter declared here")
+            .help(
+                "Use mut at both the parameter and the call site to change the caller's value.",
+            ));
+        }
+        Err(
+            Diagnostic::new("E0304", name.span, "a for-loop counter is read-only")
+                .related(binding.span, "counter declared here")
+                .help("Use a separate let binding for a value that changes."),
+        )
+    }
+
     /// True if every path leaves this block via return, break or continue.
     fn block(&mut self, body: &mut Block) -> Checked<bool> {
         let mut stops = false;
@@ -219,23 +319,19 @@ impl<'a> Context<'a> {
             Let(name, annotation, value) => {
                 let ty = self.value(value)?;
                 if let Some(required) = annotation {
-                    expect(value.span, *required, ty)?;
+                    self.expect(value.span, *required, ty)?;
                 }
                 self.bind(name, ty, true)?;
             }
             Assign(name, value) => {
-                let binding = self.resolve(name)?;
-                if !binding.writable {
-                    return Err(Diagnostic::new(
-                        "E0304",
-                        name.span,
-                        "a for-loop counter is read-only",
-                    )
-                    .related(binding.span, "counter declared here")
-                    .help("Use a separate let binding for a value that changes."));
-                }
+                let binding = self.writable(name)?;
                 self.require(value, binding.ty)
                     .map_err(|e| e.related(binding.span, "variable declared here"))?;
+            }
+            SetField(base, field, value, ty) => {
+                *ty = self.writable(base)?.ty;
+                let required = self.types.field(*ty, field)?;
+                self.require(value, required)?;
             }
             Expr(expr) => {
                 if !matches!(expr.kind, ExprKind::Call(..)) {
@@ -254,7 +350,7 @@ impl<'a> Context<'a> {
                 } else {
                     Type::Void
                 };
-                expect(stmt.span, self.ret, actual)?;
+                self.expect(stmt.span, self.ret, actual)?;
                 return Ok(true);
             }
             Assert(expr) => self.require(expr, Type::Bool)?,
@@ -294,7 +390,7 @@ impl<'a> Context<'a> {
 
     fn require(&self, expr: &mut Expr, required: Type) -> Checked<()> {
         let actual = self.value(expr)?;
-        expect(expr.span, required, actual)
+        self.expect(expr.span, required, actual)
     }
 
     fn value(&self, expr: &mut Expr) -> Checked<Type> {
@@ -318,6 +414,20 @@ impl<'a> Context<'a> {
             ExprKind::Str(_) => Str,
             ExprKind::Bool(_) => Bool,
             ExprKind::Var(name) => self.resolve(name)?.ty,
+            ExprKind::Mut(name) => {
+                return Err(Diagnostic::new(
+                    "E0702",
+                    name.span,
+                    "mut must be a direct argument to a mutable parameter",
+                ))
+            }
+            ExprKind::Construct(name, fields) => self.construct(name, fields)?,
+            ExprKind::Field(base, field) => {
+                let ty = self.value(base)?;
+                self.types
+                    .field(ty, field)
+                    .map_err(|err| self.suggest_field(err, ty, field))?
+            }
             ExprKind::Call(name, args) => self.call(name, args)?,
             ExprKind::Unary(op, arg) => {
                 let ty = match op {
@@ -334,6 +444,13 @@ impl<'a> Context<'a> {
                     And | Or => (Bool, Bool),
                     Add | Sub | Mul | Div | Rem => (Int, Int),
                 };
+                if matches!(operand, Struct(_)) {
+                    return Err(Diagnostic::new(
+                        "E0406",
+                        expr.span,
+                        "compare individual fields instead of whole structs",
+                    ));
+                }
                 if !matches!(op, Eq | Ne) {
                     self.require(left, operand)?;
                 }
@@ -342,6 +459,58 @@ impl<'a> Context<'a> {
             }
         };
         Ok(expr.ty)
+    }
+
+    // Only suggest edits to a field being read. Assigning to a different
+    // field or changing a struct initializer needs a human decision.
+    fn suggest_field(&self, error: Diagnostic, ty: Type, field: &Name) -> Diagnostic {
+        let Type::Struct(id) = ty else {
+            return error;
+        };
+        if field.text.len() < 3 {
+            return error;
+        }
+        let mut choices = self.types.defs[id]
+            .fields
+            .iter()
+            .filter(|(f, _)| one_typo(&field.text, &f.text));
+        match (choices.next(), choices.next()) {
+            (Some((candidate, _)), None) => error
+                .help(format!("Did you mean the field '{}'?", candidate.text))
+                .edit(field.span, &candidate.text),
+            _ => error,
+        }
+    }
+
+    fn construct(&self, name: &mut Name, fields: &mut [(Name, Expr)]) -> Checked<Type> {
+        let Some(&id) = self.types.names.get(name.text.as_str()) else {
+            return Err(Diagnostic::new(
+                "E0306",
+                name.span,
+                format!("unknown struct '{}'", name.text),
+            ));
+        };
+        name.id = id;
+        let def = &self.types.defs[id];
+        let ty = Type::Struct(id);
+        let mut initialized = vec![None; def.fields.len()];
+        for (field, value) in fields {
+            let required = self.types.field(ty, field)?;
+            if let Some(prev) = initialized[field.id].replace(field.span) {
+                return Err(duplicate("initializer for field", field, Some(prev)));
+            }
+            self.require(value, required)?;
+        }
+        if let Some(missing) = initialized.iter().position(Option::is_none) {
+            let (field, required) = &def.fields[missing];
+            return Err(Diagnostic::new(
+                "E0407",
+                name.span,
+                format!("missing field '{}' in {}", field.text, name.text),
+            )
+            .related(field.span, format!("expected a value of type {required}")));
+        }
+        Ok(ty)
     }
 
     fn call(&self, name: &Name, args: &mut [Expr]) -> Checked<Type> {
@@ -366,13 +535,55 @@ impl<'a> Context<'a> {
             }
             return Err(error);
         }
-        for (arg, &param) in args.iter_mut().zip(&sig.params) {
-            let actual = self.value(arg)?;
+        let mut exclusive = HashMap::new();
+        for (arg, &(param, mutable)) in args.iter_mut().zip(&sig.params) {
+            let actual = match (&mut arg.kind, mutable) {
+                (ExprKind::Mut(var), true) => {
+                    let binding = self.writable(var)?;
+                    if let Some(prev) = exclusive.insert(binding.id, var.span) {
+                        return Err(alias(var.span, prev));
+                    }
+                    arg.ty = binding.ty;
+                    binding.ty
+                }
+                (ExprKind::Mut(_), false) => {
+                    return Err(Diagnostic::new(
+                        "E0702",
+                        arg.span,
+                        "this parameter does not accept mut",
+                    )
+                    .help("Pass the value without mut."))
+                }
+                (_, true) => {
+                    return Err(Diagnostic::new(
+                        "E0703",
+                        arg.span,
+                        format!("'{}' requires a mutable argument here", name.text),
+                    )
+                    .help("Pass a local variable as mut name to allow changes to it."))
+                }
+                (_, false) => self.value(arg)?,
+            };
             if param != Type::Void {
-                expect(arg.span, param, actual).map_err(|e| match sig.definition {
-                    Some(span) => e.related(span, "function declared here"),
-                    None => e,
-                })?;
+                self.expect(arg.span, param, actual)
+                    .map_err(|e| match sig.definition {
+                        Some(span) => e.related(span, "function declared here"),
+                        None => e,
+                    })?;
+            } else if matches!(actual, Type::Struct(_)) {
+                return Err(Diagnostic::new(
+                    "E0408",
+                    arg.span,
+                    "print accepts an int, bool or str",
+                )
+                .help("Choose a field to print, for example print(player.name)."));
+            }
+        }
+        if !exclusive.is_empty() {
+            for arg in args {
+                if !matches!(arg.kind, ExprKind::Mut(_)) {
+                    reject_aliases(arg, &exclusive)?;
+                }
             }
         }
         Ok(sig.ret)
@@ -405,22 +616,64 @@ impl<'a> Context<'a> {
             err.help("No unique spelling correction. Check the function name and argument count.")
         }
     }
+
+    fn expect(&self, span: Span, wanted: Type, actual: Type) -> Checked<()> {
+        if wanted == actual {
+            return Ok(());
+        }
+        let expected = wanted.label(self.types.defs);
+        let found = actual.label(self.types.defs);
+        Err(
+            Diagnostic::new("E0401", span, format!("expected {expected}, found {found}"))
+                .expected(expected, found)
+                .help(match wanted {
+                    Type::Int => "Use a whole number such as 42.",
+                    Type::Bool => "Use true, false or a comparison such as score > 0.",
+                    Type::Str => "Use text in double quotes.",
+                    Type::Void => "Remove the return value or declare a return type with ->.",
+                    Type::Struct(_) => "Use a value of the declared struct type.",
+                }),
+        )
+    }
 }
 
-fn expect(span: Span, wanted: Type, actual: Type) -> Checked<()> {
-    if wanted == actual {
-        return Ok(());
-    }
-    Err(
-        Diagnostic::new("E0401", span, format!("expected {wanted}, found {actual}"))
-            .expected(wanted.to_string(), actual.to_string())
-            .help(match wanted {
-                Type::Int => "Use a whole number such as 42.",
-                Type::Bool => "Use true, false or a comparison such as score > 0.",
-                Type::Str => "Use text in double quotes.",
-                Type::Void => "Remove the return value or declare a return type with ->.",
-            }),
+fn alias(span: Span, previous: Span) -> Diagnostic {
+    Diagnostic::new(
+        "E0704",
+        span,
+        "the same variable cannot be used twice in a call that borrows it mutably",
     )
+    .related(previous, "mutable argument")
+    .help("Read the other value into a separate let binding before the call.")
+}
+
+/// Mut arguments are exclusive for the entire call. Look inside all other
+/// arguments, including nested calls, field reads and initializers.
+fn reject_aliases(expr: &Expr, exclusive: &HashMap<usize, Span>) -> Checked<()> {
+    match &expr.kind {
+        ExprKind::Var(n) | ExprKind::Mut(n) => {
+            if let Some(&prev) = exclusive.get(&n.id) {
+                return Err(alias(n.span, prev));
+            }
+        }
+        ExprKind::Unary(_, e) | ExprKind::Field(e, _) => reject_aliases(e, exclusive)?,
+        ExprKind::Binary(lhs, _, rhs) => {
+            reject_aliases(lhs, exclusive)?;
+            reject_aliases(rhs, exclusive)?;
+        }
+        ExprKind::Call(_, args) => {
+            for arg in args {
+                reject_aliases(arg, exclusive)?;
+            }
+        }
+        ExprKind::Construct(_, fields) => {
+            for (_, e) in fields {
+                reject_aliases(e, exclusive)?;
+            }
+        }
+        ExprKind::Int(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
+    }
+    Ok(())
 }
 
 /// One insertion, deletion, substitution or adjacent swap. Identifiers are ASCII.

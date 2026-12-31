@@ -20,10 +20,17 @@ pub struct Name {
     pub span: Span,
     /// Function-local binding, assigned by the checker for variables.
     pub id: usize,
+    /// True only on an explicitly mutable function parameter declaration.
+    pub mutable: bool,
 }
 impl Name {
     pub fn new(text: String, span: Span) -> Self {
-        Self { text, span, id: 0 }
+        Self {
+            text,
+            span,
+            id: 0,
+            mutable: false,
+        }
     }
 }
 
@@ -33,6 +40,7 @@ pub enum Type {
     Bool,
     Str,
     Void,
+    Struct(usize),
 }
 
 impl fmt::Display for Type {
@@ -42,12 +50,21 @@ impl fmt::Display for Type {
             Type::Bool => "bool",
             Type::Str => "str",
             Type::Void => "void",
+            Type::Struct(_) => "struct",
         })
     }
 }
 
 #[derive(Debug)]
+pub struct StructDef {
+    pub span: Span,
+    pub name: Name,
+    pub fields: Vec<(Name, Type)>,
+}
+
+#[derive(Debug)]
 pub struct Program {
+    pub structs: Vec<StructDef>,
     pub functions: Vec<Function>,
     pub tests: Vec<Test>,
 }
@@ -76,6 +93,7 @@ pub struct Stmt {
 pub enum StmtKind {
     Let(Name, Option<Type>, Expr),
     Assign(Name, Expr),
+    SetField(Name, Name, Expr, Type),
     Expr(Expr),
     Return(Option<Expr>),
     Assert(Expr),
@@ -113,6 +131,9 @@ pub enum ExprKind {
     Bool(bool),
     Str(String),
     Var(Name),
+    Construct(Name, Vec<(Name, Expr)>),
+    Field(Box<Expr>, Name),
+    Mut(Name),
     Call(Name, Vec<Expr>),
     Unary(Unary, Box<Expr>),
     Binary(Box<Expr>, Binary, Box<Expr>),
@@ -137,4 +158,18 @@ pub enum Binary {
     Ge,
     And,
     Or,
+}
+
+impl Type {
+    /// Keep diagnostics and symbol queries source-level even though struct
+    /// types are small indices in a checked tree.
+    pub fn label(self, types: &[StructDef]) -> &str {
+        match self {
+            Type::Int => "int",
+            Type::Bool => "bool",
+            Type::Str => "str",
+            Type::Void => "void",
+            Type::Struct(i) => &types[i].name.text,
+        }
+    }
 }

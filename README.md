@@ -41,9 +41,10 @@ scythe run build/demo.scy
 ```
 
 You should see `=>` change to `>=` and the program print `true`. Try
-`typo.scy` and `parenthesis.scy` from the same folder. A unique function-name
-typo, a clearly missing closing parenthesis and a reversed comparison operator
-are the three initial corrections.
+`typo.scy`, `parenthesis.scy` and `field.scy` from the same folder. Reaper
+can also fix a unique function spelling mistake, close an unambiguous
+missing parenthesis and correct a misspelled field read. It leaves writes
+to unknown fields for manual review.
 
 Reaper previews exact edits and runs the candidate's tests. It refuses to
 edit tests or write untested changes. Every edited expression must execute in
@@ -72,6 +73,7 @@ workloads with Blood. See [the findings](docs/blood.md).
 | --- | --- |
 | [hello.scy](examples/hello.scy) | Change the greeting and run it again |
 | [player_health.scy](examples/player_health.scy) | Change damage, then run the two assertions |
+| [player.scy](examples/player.scy) | Change a player's health through `damage(mut player, 25)` |
 | [calculator.scy](examples/calculator.scy) | Enter 21, then 3, then 2 to multiply |
 | [fibonacci.scy](examples/fibonacci.scy) | Print the first twelve terms |
 | [primes.scy](examples/primes.scy) | Find all primes up to 100 |
@@ -86,7 +88,8 @@ scythe run examples/rpg.scy
 ### Current limits
 
 The compiler supports one source file at a time, checked signed integers,
-booleans and immutable literal strings. There are no modules, arrays, floating
+booleans, literal strings, flat structs and explicit mutable arguments.
+There are no modules, arrays, floating
 point values, package registry or general ownership checker. Only Linux x86-64
 has been verified. Executables require the host C runtime. Invalid numeric
 input and arithmetic overflow stop the program. Runtime testing is process

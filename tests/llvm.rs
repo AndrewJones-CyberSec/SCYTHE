@@ -180,3 +180,157 @@ fn signed_arithmetic_preserves_values_and_traps_in_both_build_modes() {
         }
     }
 }
+
+#[test]
+fn constructor_fields_evaluate_in_source_order_and_return_in_declared_layout() {
+    run_both(
+        r#"
+        struct Stats { score: int, alive: bool, name: str }
+        fn text() -> str { print("name"); return "Ada" }
+        fn value(n: int) -> int { print("score"); return n }
+        fn ready() -> bool { print("alive"); return true }
+        fn new_stats(n: int) -> Stats {
+            return Stats { name: text(), score: value(n), alive: ready() }
+        }
+        fn copy_with_bonus(p: Stats) -> Stats {
+            let copy = p
+            copy.score += 5
+            copy.name = "Grace"
+            copy.alive = false
+            return copy
+        }
+        fn main() {
+            let p = new_stats(read_int())
+            print(p.score)
+            print(p.name)
+            print(p.alive)
+            print(copy_with_bonus(p).score)
+            print(copy_with_bonus(p).name)
+            print(copy_with_bonus(p).alive)
+            print(p.score)
+            print(p.name)
+            print(p.alive)
+        }"#,
+        "37\n",
+        "name\nscore\nalive\n37\nAda\ntrue\n42\nGrace\nfalse\n37\nAda\ntrue\n",
+    );
+}
+
+#[test]
+fn mutable_struct_borrows_forward_the_original_slot_and_allow_replacement() {
+    run_both(
+        r#"
+        struct Player {
+            name: str
+            health: int
+            alive: bool
+        }
+        fn damage(mut p: Player, amount: int) {
+            p.health = max(0, p.health - amount)
+            p.alive = p.health > 0
+        }
+        fn tick(mut hero: Player) {
+            damage(mut hero, 25)
+        }
+        fn reset(mut hero: Player) {
+            hero = Player { alive: true, name: "Ava", health: 100 }
+        }
+        fn main() {
+            let hero = Player { name: "Andrew", health: read_int(), alive: true }
+            let saved = hero
+            for i in 0..2 { tick(mut hero) }
+            print(hero.health)
+            print(hero.alive)
+            print(saved.health)
+            reset(mut hero)
+            tick(mut hero)
+            print(hero.name)
+            print(hero.health)
+            print(hero.alive)
+        }"#,
+        "45\n",
+        "0\nfalse\n45\nAva\n75\ntrue\n",
+    );
+}
+
+#[test]
+fn mutable_scalar_borrows_use_distinct_slots() {
+    run_both(
+        r#"
+        fn swap(mut a: int, mut b: int) {
+            let tmp = a
+            a = b
+            b = tmp
+        }
+        fn update(mut name: str, mut alive: bool) {
+            alive = !alive
+            name = "updated"
+        }
+        fn main() {
+            let a = 9
+            let b = 4
+            swap(mut a, mut b)
+            print(a)
+            print(b)
+            let name = "before"
+            let alive = false
+            update(mut name, mut alive)
+            print(name)
+            print(alive)
+        }"#,
+        "",
+        "4\n9\nupdated\ntrue\n",
+    );
+}
+
+#[test]
+fn two_mutable_arguments_cannot_borrow_the_same_slot() {
+    let f = Fixture::new(
+        r#"
+        struct Player { health: int }
+        fn transfer(mut a: Player, mut b: Player) {
+            a.health -= 1
+            b.health += 1
+        }
+        fn main() {
+            let hero = Player { health: 100 }
+            transfer(mut hero, mut hero)
+        }"#,
+    );
+    let result = f.cli("check", &["--json"]);
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["diagnostics"][0]["code"], "E0704", "{report}");
+    assert_eq!(report["diagnostics"][0]["span"]["line"], 9, "{report}");
+}
+
+#[test]
+fn reaper_tracks_calls_in_constructors_field_assignments_and_field_reads() {
+    let f = Fixture::new(
+        r#"
+        struct Player { hp: int, ready: bool }
+        fn ready(n: int) -> bool { return n >= 10 }
+        fn spawn() -> Player { return Player { hp: 10, ready: raedy(10) } }
+        fn damage(mut p: Player) { p.hp = mxa(0, p.hp - 9) }
+        fn active() -> bool { return spwan().ready }
+        test "active" { assert active() }
+        test "hit" { let hero = spawn(); damage(mut hero); assert hero.hp == 1 }
+        "#,
+    );
+    let preview = success(f.cli("repair", &["--json"]));
+    let report: serde_json::Value = serde_json::from_str(&preview).unwrap();
+    assert_eq!(report["verified"], true, "{report}");
+    for (before, tests) in [
+        ("raedy", vec!["active", "hit"]),
+        ("mxa", vec!["hit"]),
+        ("spwan", vec!["active"]),
+    ] {
+        let edit = report["edits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["before"] == before)
+            .unwrap();
+        assert_eq!(edit["exercised_by"], serde_json::json!(tests));
+    }
+}

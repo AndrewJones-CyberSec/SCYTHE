@@ -1,0 +1,54 @@
+struct Player {
+    name: str,
+    health: int,
+    score: int
+}
+
+fn remaining(player: Player) -> int {
+    return player.health
+}
+
+fn hit(mut player: Player, mut rival: Player, amount: int) {
+    if player.health == 0 {
+        player.health = 100
+    }
+    if player.health <= amount {
+        player.health = 0
+    } else {
+        player.health = player.health - amount
+    }
+    rival.score = rival.score + (100 - remaining(player))
+}
+
+fn play(frames: int) -> int {
+    let player = Player { name: "Andrew", health: 100, score: 0 }
+    let rival = Player { name: "Rin", health: 100, score: 0 }
+    let frame: int = 0
+    while frame < frames {
+        hit(mut player, mut rival, 7)
+        frame += 1
+    }
+    return rival.score * 1000 + remaining(player)
+}
+
+fn main() {
+    print(play(read_int()))
+}
+
+test "health and score" {
+    let player = Player { health: 100, name: "Andrew", score: 0 }
+    let rival = Player { name: "Rin", health: 100, score: 0 }
+    hit(mut player, mut rival, 25)
+    assert remaining(player) == 75
+    assert player.name == "Andrew"
+    assert player.score == 0
+    assert rival.health == 100
+    assert rival.score == 25
+    hit(mut player, mut rival, 99)
+    assert remaining(player) == 0
+    assert rival.score == 125
+    hit(mut player, mut rival, 10)
+    assert remaining(player) == 90
+    assert rival.score == 135
+    assert play(15) == 835000
+}

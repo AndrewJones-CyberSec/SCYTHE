@@ -1,7 +1,7 @@
 //! Read-only navigation for one checked file. Calls are static graph edges,
 //! including conditional and recursive calls. These commands never run code.
 use crate::{
-    ast::{Function, Name, Program, Span, Type},
+    ast::{Function, Name, Program, Span, StructDef, Type},
     check::is_builtin,
     diagnostic::{visible, Lines},
     graph::{Definition, Graph},
@@ -31,6 +31,11 @@ pub fn query(
         _ => return Err(format!("unknown query '{command}'")),
     }
     let name = symbol.ok_or_else(|| format!("usage: scythe {command} FILE.scy NAME"))?;
+    if command == "inspect" {
+        if let Some(def) = program.structs.iter().find(|s| s.name.text == name) {
+            return Ok(view.inspect_struct(def));
+        }
+    }
     let graph = Graph::new(program);
     let index = graph.function(name);
     if command == "callers" && (index.is_some() || is_builtin(name)) {
@@ -74,8 +79,14 @@ impl View<'_> {
         let mut rows = Vec::new();
         let mut functions = Vec::new();
         let mut tests = Vec::new();
+        let mut structs = Vec::new();
+        for def in &self.program.structs {
+            let signature = format!("struct {}", def.name.text);
+            structs.push(self.summary(&def.name, def.span, &signature));
+            rows.push((def.span, signature));
+        }
         for f in &self.program.functions {
-            let signature = signature(f);
+            let signature = signature(f, &self.program.structs);
             functions.push(self.summary(&f.name, f.span, &signature));
             rows.push((f.span, signature));
         }
@@ -92,9 +103,31 @@ impl View<'_> {
         // Move the existing rows into the response. Re-serializing a large
         // file map through json! would duplicate the entire tree in memory.
         let mut result = json!({"file":self.file});
+        result["structs"] = Value::Array(structs);
         result["functions"] = Value::Array(functions);
         result["tests"] = Value::Array(tests);
         (text, result)
+    }
+
+    fn definition_text(&self, span: Span) -> String {
+        let mut text = format!("{}\n", self.location(span));
+        for line in self.source[span.start..span.end]
+            .lines()
+            .flat_map(|line| line.split('\r'))
+        {
+            let _ = writeln!(text, "{}", visible(&line.replace('\t', "    ")));
+        }
+        text
+    }
+
+    fn inspect_struct(&self, def: &StructDef) -> (String, Value) {
+        let mut row = self.summary(&def.name, def.span, &format!("struct {}", def.name.text));
+        row["file"] = json!(self.file);
+        row["definition"] = json!(&self.source[def.span.start..def.span.end]);
+        row["fields"]=Value::Array(def.fields.iter().map(|(n,ty)|json!({
+            "name":n.text,"type":ty.label(&self.program.structs),"name_span":self.lines.range(self.source,n.span)
+        })).collect());
+        (self.definition_text(def.span), row)
     }
 
     fn inspect(&self, graph: &Graph<'_>, index: usize) -> (String, Value) {
@@ -110,19 +143,18 @@ impl View<'_> {
             .into_iter()
             .map(|id| self.program.tests[id].name.text.as_str())
             .collect();
-        let mut text = format!("{}\n", self.location(function.span));
-        // Keep the original source in JSON, but sanitize terminal controls
-        // and preserve the layout when printing a definition to the screen.
-        for line in definition.lines().flat_map(|line| line.split('\r')) {
-            let _ = writeln!(text, "{}", visible(&line.replace('\t', "    ")));
-        }
+        let mut text = self.definition_text(function.span);
         let _ = writeln!(text, "\nDirect calls    {}", list(callees.iter().copied()));
         let _ = writeln!(
             text,
             "Reaching tests  {}",
             list(tests.iter().map(|name| format!("{name:?}")))
         );
-        let mut row = self.summary(&function.name, function.span, &signature(function));
+        let mut row = self.summary(
+            &function.name,
+            function.span,
+            &signature(function, &self.program.structs),
+        );
         row["file"] = json!(self.file);
         row["definition"] = json!(definition);
         row["callees"] = json!(callees);
@@ -205,17 +237,20 @@ impl View<'_> {
     }
 }
 
-fn signature(f: &Function) -> String {
+fn signature(f: &Function, defs: &[StructDef]) -> String {
     let mut result = format!("fn {}(", f.name.text);
     for (i, (name, ty)) in f.params.iter().enumerate() {
         if i > 0 {
             result.push_str(", ");
         }
-        let _ = write!(result, "{}: {ty}", name.text);
+        if name.mutable {
+            result.push_str("mut ");
+        }
+        let _ = write!(result, "{}: {}", name.text, ty.label(defs));
     }
     result.push(')');
     if f.ret != Type::Void {
-        let _ = write!(result, " -> {}", f.ret);
+        let _ = write!(result, " -> {}", f.ret.label(defs));
     }
     result
 }

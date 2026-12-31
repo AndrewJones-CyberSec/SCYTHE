@@ -3,6 +3,7 @@
 use crate::ast::*;
 use crate::diagnostic::Diagnostic;
 use crate::lexer::{Kind, Lexer, Token};
+use std::collections::HashMap;
 
 type ParseResult<T> = Result<T, Diagnostic>;
 
@@ -19,8 +20,37 @@ pub fn parse(source: &str) -> ParseResult<Program> {
         current,
         previous_end: 0,
         parens: 0,
+        structs: struct_names(source)?,
     }
     .program()
+}
+
+// Collect type names before parsing signatures and literals. The fast path
+// keeps files without structs single-pass. Only real declarations count,
+// so names in strings or comments never change how an if condition parses.
+fn struct_names(source: &str) -> ParseResult<HashMap<&str, usize>> {
+    let mut names = HashMap::new();
+    if !source.contains("struct") {
+        return Ok(names);
+    }
+    let mut lexer = Lexer::new(source);
+    let mut depth = 0usize;
+    let mut index = 0;
+    loop {
+        match lexer.next()?.text {
+            "" => return Ok(names),
+            "{" => depth += 1,
+            "}" => depth = depth.saturating_sub(1),
+            "struct" if depth == 0 => {
+                let name = lexer.next()?;
+                if name.kind == Kind::Name && name.text.as_bytes()[0].is_ascii_uppercase() {
+                    names.entry(name.text).or_insert(index);
+                }
+                index += 1;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Reaper must protect even tests whose bodies do not parse yet. Use the
@@ -61,6 +91,7 @@ struct Parser<'a> {
     current: Token<'a>,
     previous_end: usize,
     parens: usize,
+    structs: HashMap<&'a str, usize>,
 }
 
 impl<'a> Parser<'a> {
@@ -123,11 +154,12 @@ impl<'a> Parser<'a> {
             "bool" => Type::Bool,
             "str" => Type::Str,
             "void" if result => Type::Void,
+            text if self.structs.contains_key(text) => Type::Struct(self.structs[text]),
             _ => {
                 let valid = if result {
-                    "int, bool, str or void"
+                    "int, bool, str, void or a declared struct"
                 } else {
-                    "int, bool or str"
+                    "int, bool, str or a declared struct"
                 };
                 let found = self.found();
                 return Err(Diagnostic::new(
@@ -143,27 +175,76 @@ impl<'a> Parser<'a> {
     }
 
     fn program(mut self) -> ParseResult<Program> {
+        let mut structs = Vec::new();
         let mut functions = Vec::new();
         let mut tests = Vec::new();
         while self.current.kind != Kind::Eof {
             let start = self.current.span.start;
-            if self.eat("fn")? {
+            if self.eat("struct")? {
+                structs.push(self.struct_def(start)?);
+            } else if self.eat("fn")? {
                 functions.push(self.function(start)?);
             } else if self.eat("test")? {
                 tests.push(self.test(start)?);
             } else {
                 return Err(self
-                    .expected("a function or test declaration")
+                    .expected("a function, struct or test declaration")
                     .help("Put executable statements inside fn main() { ... }."));
             }
             self.eat(";")?;
         }
-        if functions.is_empty() && tests.is_empty() {
+        if structs.is_empty() && functions.is_empty() && tests.is_empty() {
             return Err(self
-                .expected("a function or test declaration")
+                .expected("a function, struct or test declaration")
                 .help("Start with fn main() { ... }."));
         }
-        Ok(Program { functions, tests })
+        Ok(Program {
+            structs,
+            functions,
+            tests,
+        })
+    }
+
+    fn struct_def(&mut self, start: usize) -> ParseResult<StructDef> {
+        let name = self.name("a struct name")?;
+        if !name.text.as_bytes()[0].is_ascii_uppercase() {
+            return Err(Diagnostic::new(
+                "E0211",
+                name.span,
+                "A struct name must start with an uppercase letter.",
+            )
+            .help("Use a name like Player or GameState."));
+        }
+        self.expect("{")?;
+        let mut fields = Vec::new();
+        while !self.eat("}")? {
+            let field = self.name("a field name")?;
+            self.expect(":")?;
+            let type_span = self.current.span;
+            let ty = self.type_name(false)?;
+            if matches!(ty, Type::Struct(_)) {
+                return Err(Diagnostic::new(
+                    "E0212",
+                    type_span,
+                    "Nested struct fields are not supported yet.",
+                )
+                .help("Declare fields with int, bool or str."));
+            }
+            fields.push((field, ty));
+            self.field_separator()?;
+        }
+        Ok(StructDef {
+            name,
+            fields,
+            span: Span::new(start, self.previous_end),
+        })
+    }
+
+    fn field_separator(&mut self) -> ParseResult<()> {
+        if !self.eat(",")? && !self.current.newline && self.current.text != "}" {
+            return Err(self.expected("a comma, newline or } after the field"));
+        }
+        Ok(())
     }
 
     fn function(&mut self, start: usize) -> ParseResult<Function> {
@@ -171,7 +252,9 @@ impl<'a> Parser<'a> {
         self.expect("(")?;
         let mut params = Vec::new();
         while self.current.text != ")" {
-            let param = self.name("a parameter name")?;
+            let mutable = self.eat("mut")?;
+            let mut param = self.name("a parameter name")?;
+            param.mutable = mutable;
             self.expect(":")?;
             params.push((param, self.type_name(false)?));
             if !self.eat(",")? {
@@ -356,27 +439,41 @@ impl<'a> Parser<'a> {
             "%=" => Some(Binary::Rem),
             _ => return Ok(StmtKind::Expr(left)),
         };
-        let name = match &left.kind {
-            ExprKind::Var(n) if n.span == left.span => n.clone(),
-            _ => {
-                return Err(Diagnostic::new(
-                    "E0205",
-                    left.span,
-                    "Only a variable name can appear before an assignment operator.",
-                )
-                .help("To test for equality, use ==."))
-            }
+        let target = match &left.kind {
+            ExprKind::Var(n) if n.span == left.span => Some((n.clone(), None)),
+            ExprKind::Field(base, field) => match &base.kind {
+                ExprKind::Var(n)
+                    if n.span == base.span
+                        && n.span.start == left.span.start
+                        && field.span.end == left.span.end =>
+                {
+                    Some((n.clone(), Some(field.clone())))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((name, field)) = target else {
+            return Err(Diagnostic::new(
+                "E0205",
+                left.span,
+                "Assign to a variable or a field of a variable.",
+            )
+            .help("Use a target like health or player.health. To test for equality, use ==."));
         };
         self.advance()?;
         let rhs = self.expression(depth)?;
-        // The left side is a simple binding, so this expansion cannot repeat
-        // an effect. Revisit when field and indexed assignment are added.
+        // Only simple names and their fields can appear here. Re-reading
+        // the target for a compound assignment cannot repeat an effect.
         let value = if let Some(op) = op {
             binary(left, op, rhs)
         } else {
             rhs
         };
-        Ok(StmtKind::Assign(name, value))
+        Ok(match field {
+            Some(field) => StmtKind::SetField(name, field, value, Type::Void),
+            None => StmtKind::Assign(name, value),
+        })
     }
 
     fn expression(&mut self, depth: usize) -> ParseResult<Expr> {
@@ -387,6 +484,24 @@ impl<'a> Parser<'a> {
         self.guard_depth(depth)?;
         let (mut left, mut height) = self.prefix(depth)?;
         while !self.current.newline || self.parens != 0 {
+            // Postfix field access binds even more tightly than unary - and !.
+            if self.eat(".")? {
+                if matches!(left.kind, ExprKind::Int(_)) && self.current.kind == Kind::Number {
+                    return Err(Diagnostic::new(
+                        "E0214",
+                        Span::new(left.span.start, self.current.span.end),
+                        "Floating-point numbers are not supported yet.",
+                    ).help("Use a whole number. For an integer range, write .. or ..= between the bounds."));
+                }
+                let field = self.name("a field name after .")?;
+                height += 1;
+                if height > MAX_EXPR_HEIGHT {
+                    return Err(too_deep(field.span));
+                }
+                let span = Span::new(left.span.start, field.span.end);
+                left = Expr::new(ExprKind::Field(Box::new(left), field), span);
+                continue;
+            }
             let Some((power, op)) = infix(self.current.text) else {
                 break;
             };
@@ -478,14 +593,26 @@ impl<'a> Parser<'a> {
                 }
                 Kind::Name => {
                     let name = self.name("a name")?;
-                    if self.current.text != "(" || (self.current.newline && self.parens == 0) {
-                        ExprKind::Var(name)
-                    } else {
+                    if self.current.text == "{" && self.structs.contains_key(name.text.as_str()) {
+                        self.advance()?;
+                        let mut fields = Vec::new();
+                        while !self.eat("}")? {
+                            let field = self.name("a field name")?;
+                            self.expect(":")?;
+                            let (value, h) = self.pratt(depth + 1, 0)?;
+                            height = height.max(h + 1);
+                            fields.push((field, value));
+                            self.field_separator()?;
+                        }
+                        ExprKind::Construct(name, fields)
+                    } else if self.current.text == "("
+                        && (!self.current.newline || self.parens != 0)
+                    {
                         let opening = self.advance()?.span;
                         self.parens += 1;
                         let mut args = Vec::new();
                         while self.current.text != ")" {
-                            let (arg, h) = self.pratt(depth + 1, 0)?;
+                            let (arg, h) = self.argument(depth + 1)?;
                             height = height.max(h + 1);
                             args.push(arg);
                             if !self.eat(",")? {
@@ -494,6 +621,8 @@ impl<'a> Parser<'a> {
                         }
                         self.close_paren(opening, args.last())?;
                         ExprKind::Call(name, args)
+                    } else {
+                        ExprKind::Var(name)
                     }
                 }
                 _ => return Err(self.expected("an expression")),
@@ -504,6 +633,24 @@ impl<'a> Parser<'a> {
             return Err(too_deep(span));
         }
         Ok((Expr::new(kind, span), height))
+    }
+
+    fn argument(&mut self, depth: usize) -> ParseResult<(Expr, usize)> {
+        if self.current.text != "mut" {
+            return self.pratt(depth, 0);
+        }
+        let start = self.advance()?.span.start;
+        let name = self.name("a variable name after mut")?;
+        if !matches!(self.current.text, "," | ")" | ";" | "}" | "") {
+            return Err(Diagnostic::new(
+                "E0213",
+                self.current.span,
+                "A mut argument must be a single variable.",
+            )
+            .help("Pass the variable directly, for example damage(mut player, 25)."));
+        }
+        let span = Span::new(start, name.span.end);
+        Ok((Expr::new(ExprKind::Mut(name), span), 1))
     }
 
     fn close_paren(&mut self, opening: Span, last: Option<&Expr>) -> ParseResult<()> {
@@ -544,7 +691,7 @@ impl<'a> Parser<'a> {
 // Only suggest inserting after an operand with no earlier split point.
 fn unique_closer(expr: &Expr) -> bool {
     match &expr.kind {
-        ExprKind::Binary(..) => false,
+        ExprKind::Binary(..) | ExprKind::Field(..) => false,
         ExprKind::Unary(_, operand) => unique_closer(operand),
         ExprKind::Call(_, args) => args.len() <= 1 && args.iter().all(unique_closer),
         _ => true,
@@ -559,6 +706,7 @@ fn plausible_int(expr: &Expr) -> bool {
         ExprKind::Int(_)
             | ExprKind::Call(..)
             | ExprKind::Var(_)
+            | ExprKind::Field(..)
             | ExprKind::Unary(Unary::Neg, _)
             | ExprKind::Binary(
                 _,
@@ -728,6 +876,7 @@ mod tests {
             ("// empty", "E0201"),
             ("fn if() {}", "E0201"),
             ("fn f() { let true = 2 }", "E0201"),
+            ("fn f() { print(1.5) }", "E0214"),
             ("fn f(x: void) {}", "E0202"),
             ("fn f() -> unknown {}", "E0202"),
             ("fn f() { get() = 1 }", "E0205"),
@@ -782,6 +931,7 @@ mod tests {
             "fn f() { g(a b) }",
             "fn f() { g(h(a }",
             "fn f() { let x = twice(1 + 2 }",
+            "fn f() { let x = copy(player.health }",
             "fn f() { let x = sum(twice(1 + 2) }",
             "fn f() { let x = f(g(1, 2) }",
             "fn f() { let y = (1\n+ 2 * 3 }",
@@ -816,11 +966,164 @@ mod tests {
     }
 
     #[test]
+    fn forward_struct_types_named_fields_and_explicit_mutation() {
+        let source = r#"
+            fn damage(mut player: Player, amount: int) {
+                player.health = max(0, player.health - amount)
+            }
+            fn main() {
+                let player: Player = Player {
+                    health: 100
+                    name: "Andrew",
+                }
+                damage(mut player, 25)
+                print(player.health)
+            }
+            struct Flags { visible: bool }
+            struct Player {
+                health: int  // no comma needed on a line break
+                name: str
+            }
+        "#;
+        let program = parse(source).unwrap();
+        let def = &program.structs[1];
+        assert_eq!(def.name.text, "Player");
+        assert_eq!(def.fields[0].1, Type::Int);
+        assert_eq!(def.fields[1].1, Type::Str);
+        assert!(source[def.span.start..def.span.end].starts_with("struct Player"));
+        let damage = &program.functions[0];
+        assert!(damage.params[0].0.mutable);
+        assert_eq!(damage.params[0].1, Type::Struct(1));
+        assert!(!damage.params[1].0.mutable);
+        let StmtKind::SetField(var, field, _, Type::Void) = &damage.body[0].kind else {
+            panic!("expected a field assignment")
+        };
+        assert_eq!((&*var.text, &*field.text), ("player", "health"));
+        let main = &program.functions[1];
+        let StmtKind::Let(_, Some(Type::Struct(1)), init) = &main.body[0].kind else {
+            panic!()
+        };
+        let ExprKind::Construct(name, values) = &init.kind else {
+            panic!()
+        };
+        assert_eq!(name.text, "Player");
+        assert_eq!(values[0].0.text, "health");
+        assert!(matches!(values[0].1.kind, ExprKind::Int(100)));
+        let StmtKind::Expr(call) = &main.body[1].kind else {
+            panic!()
+        };
+        let ExprKind::Call(_, args) = &call.kind else {
+            panic!()
+        };
+        assert!(matches!(args[0].kind, ExprKind::Mut(_)));
+        assert_eq!(&source[args[0].span.start..args[0].span.end], "mut player");
+    }
+
+    #[test]
+    fn field_access_precedes_unary_and_compound_assignment_desugars_once() {
+        let source = r#"
+            struct Point { x: int, y: int, }
+            fn move_x(mut p: Point, mut count: int) -> Point {
+                p.x += -Point { y: 2, x: 3 }.x
+                count -= 1
+                return p
+            }
+            fn main() { print(move_x(mut p, mut k).x) }
+        "#;
+        let program = parse(source).unwrap();
+        let f = &program.functions[0];
+        assert_eq!(f.ret, Type::Struct(0));
+        assert!(f.params[1].0.mutable);
+        let StmtKind::SetField(_, _, value, _) = &f.body[0].kind else {
+            panic!()
+        };
+        let ExprKind::Binary(lhs, Binary::Add, rhs) = &value.kind else {
+            panic!()
+        };
+        assert!(matches!(lhs.kind, ExprKind::Field(..)));
+        let ExprKind::Unary(Unary::Neg, operand) = &rhs.kind else {
+            panic!()
+        };
+        assert!(matches!(operand.kind, ExprKind::Field(..)));
+        assert_eq!(
+            &source[operand.span.start..operand.span.end],
+            "Point { y: 2, x: 3 }.x"
+        );
+    }
+
+    #[test]
+    fn only_real_declarations_disambiguate_literals_from_blocks() {
+        let source = r#"
+            // struct Pretend {}
+            struct Switch { flag: bool }
+            fn main() {
+                print("struct Fake { }")
+                let flag = true
+                if flag { print("on") }
+                if Fake { print("also a condition") }
+                while Pretend { break }
+                if Switch { flag: true }.flag { print("value") }
+            }
+        "#;
+        let program = parse(source).unwrap();
+        assert_eq!(program.structs.len(), 1);
+        let body = &program.functions[0].body;
+        for stmt in &body[2..4] {
+            let StmtKind::If(condition, _, _) = &stmt.kind else {
+                panic!()
+            };
+            assert!(matches!(condition.kind, ExprKind::Var(_)));
+        }
+        let StmtKind::If(condition, _, _) = &body[5].kind else {
+            panic!()
+        };
+        assert!(matches!(condition.kind, ExprKind::Field(..)));
+        assert!(parse("// struct Foo {} \nfn f(x: Foo) {}").is_err());
+    }
+
+    #[test]
+    fn rejects_unsupported_struct_fields_and_mutation_targets() {
+        for (source, code) in [
+            ("struct snake { x: int }", "E0211"),
+            ("struct _A { x: int }", "E0211"),
+            ("struct A { child: B } struct B { ok: bool }", "E0212"),
+            ("struct A { x: int y: int }", "E0201"),
+            (
+                "struct A { x: int } fn f() { let a = A { x: 1 y: 2 } }",
+                "E0201",
+            ),
+            ("fn f() { g(mut p.x) }", "E0213"),
+            ("fn f() { g(mut x + y) }", "E0213"),
+            ("fn f() { g((mut x)) }", "E0201"),
+            ("fn f() { let a = mut b }", "E0201"),
+            ("fn f() { get().x += 1 }", "E0205"),
+            ("fn f() { p.part.x = 1 }", "E0205"),
+            ("fn f() { (p.x) = 1 }", "E0205"),
+        ] {
+            assert_eq!(parse(source).unwrap_err().code, code, "{source}");
+        }
+    }
+
+    #[test]
+    fn bounded_struct_literals_can_contain_field_reads() {
+        let nested = |n| {
+            format!(
+                "fn main() {{ let x = {}1{} }} struct Point {{ x: int }}",
+                "Point { x: ".repeat(n),
+                " }.x".repeat(n),
+            )
+        };
+        parse(&nested(30)).unwrap();
+        assert_eq!(parse(&nested(10_000)).unwrap_err().code, "E0206");
+    }
+
+    #[test]
     fn recursion_and_expression_tree_height_are_bounded() {
         for body in [
             format!("let a = {}1", "(".repeat(10_000)),
             format!("let a = {}1", "1+".repeat(10_000)),
             format!("let a = {}1", "f(".repeat(10_000)),
+            format!("let a = p{}", ".x".repeat(10_000)),
             "if true {".repeat(10_000),
             "if false {} else ".repeat(10_000),
         ] {

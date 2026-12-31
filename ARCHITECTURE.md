@@ -32,6 +32,17 @@ test passes. [Blood research](docs/blood.md) explains how to separate
 signature, body, ownership and test dependencies when incrementality arrives.
 A fresh build must remain the reference for later cached work.
 
+### Value layouts and calls
+
+Struct fields have declaration-order indices, checked once and stored on the
+typed tree. LLVM named aggregates use `insertvalue` and `extractvalue`.
+Ordinary values can stay in registers. A `mut` argument passes the address of
+an existing slot. The checker enforces exclusive access to the whole binding
+across that call, allowing the backend to mark these pointers `noalias`. No
+reference can escape. This deliberately excludes sharing even a read of
+the variable in a sibling argument. The cache includes all struct declarations
+to invalidate changes to layouts, even for an unrelated type.
+
 ## Reaper verification
 
 The first diagnostic with a precise correction starts a new in-memory

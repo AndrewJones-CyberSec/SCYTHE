@@ -6,7 +6,7 @@ use crate::ast::*;
 use crate::diagnostic::Lines;
 use crate::graph::{Definition, Graph};
 use std::collections::HashMap;
-use std::fmt::{Arguments, Write};
+use std::fmt::{self, Arguments, Write};
 
 const PRELUDE: &str = r#"source_filename = "scythe"
 
@@ -28,12 +28,17 @@ declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
 "#;
 
-fn ty(value: Type) -> &'static str {
-    match value {
-        Type::Int => "i64",
-        Type::Bool => "i1",
-        Type::Str => "ptr",
-        Type::Void => "void",
+struct IrType(Type);
+
+impl fmt::Display for IrType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Type::Int => f.write_str("i64"),
+            Type::Bool => f.write_str("i1"),
+            Type::Str => f.write_str("ptr"),
+            Type::Void => f.write_str("void"),
+            Type::Struct(index) => write!(f, "%s{index}"),
+        }
     }
 }
 
@@ -60,6 +65,16 @@ fn module(program: &Program, source: &str, tests: bool, edits: &[Span]) -> Strin
         .collect();
     if !probes.is_empty() {
         ir.push_str("declare void @sc_hit(i64)\n");
+    }
+    for (index, def) in program.structs.iter().enumerate() {
+        write!(ir, "%s{index} = type {{ ").unwrap();
+        for (field, (_, t)) in def.fields.iter().enumerate() {
+            if field != 0 {
+                ir.push_str(", ");
+            }
+            write!(ir, "{}", IrType(*t)).unwrap();
+        }
+        ir.push_str(" }\n");
     }
     // Analyze the whole file, then omit functions this entry cannot call.
     // In particular, test helpers should add no code to a normal build.
@@ -196,14 +211,20 @@ impl<'a> Procedure<'a> {
         ret: Type,
         body: &Block,
     ) {
-        write!(ir, "\ndefine internal {} @{name}(", ty(ret)).unwrap();
+        write!(ir, "\ndefine internal {} @{name}(", IrType(ret)).unwrap();
         for (index, (param, t)) in params.iter().enumerate() {
             if index > 0 {
                 ir.push_str(", ");
             }
-            write!(ir, "{} %arg{index}", ty(*t)).unwrap();
-            self.slot(param, *t);
-            self.store(param, *t, &format!("%arg{index}"));
+            if param.mutable {
+                // The caller lends its slot directly. Exclusivity is checked
+                // at every call, including forwards of a borrowed parameter.
+                write!(ir, "ptr noalias %v{}", param.id).unwrap();
+            } else {
+                write!(ir, "{} %arg{index}", IrType(*t)).unwrap();
+                self.slot(param, *t);
+                self.store(param, *t, &format!("%arg{index}"));
+            }
         }
         ir.push_str(") {\nb0:\n");
         if self.block(body) {
@@ -231,11 +252,20 @@ impl<'a> Procedure<'a> {
     }
 
     fn slot(&mut self, var: &Name, t: Type) {
-        writeln!(self.slots, "  %v{} = alloca {}", var.id, ty(t)).unwrap();
+        writeln!(self.slots, "  %v{} = alloca {}", var.id, IrType(t)).unwrap();
     }
 
     fn store(&mut self, var: &Name, t: Type, value: &str) {
-        writeln!(self.body, "  store {} {value}, ptr %v{}", ty(t), var.id).unwrap();
+        writeln!(self.body, "  store {} {value}, ptr %v{}", IrType(t), var.id).unwrap();
+    }
+
+    fn field_ptr(&mut self, base: &Name, t: Type, field: &Name) -> String {
+        self.value(format_args!(
+            "getelementptr inbounds {}, ptr %v{}, i32 0, i32 {}",
+            IrType(t),
+            base.id,
+            field.id
+        ))
     }
 
     fn label(&mut self, id: usize) {
@@ -276,6 +306,16 @@ impl<'a> Procedure<'a> {
                     }
                     self.store(name, expr.ty, &value);
                 }
+                StmtKind::SetField(base, field, expr, t) => {
+                    let value = self.expr(expr);
+                    let address = self.field_ptr(base, *t, field);
+                    writeln!(
+                        self.body,
+                        "  store {} {value}, ptr {address}",
+                        IrType(expr.ty)
+                    )
+                    .unwrap();
+                }
                 StmtKind::Expr(expr) => {
                     self.expr(expr);
                 }
@@ -288,7 +328,7 @@ impl<'a> Procedure<'a> {
                 StmtKind::Return(expr) => {
                     if let Some(e) = expr {
                         let v = self.expr(e);
-                        writeln!(self.body, "  ret {} {v}", ty(e.ty)).unwrap();
+                        writeln!(self.body, "  ret {} {v}", IrType(e.ty)).unwrap();
                     } else {
                         self.body.push_str("  ret void\n");
                     }
@@ -389,7 +429,39 @@ impl<'a> Procedure<'a> {
             ExprKind::Int(n) => n.to_string(),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Str(s) => self.strings.intern(s),
-            ExprKind::Var(v) => self.value(format_args!("load {}, ptr %v{}", ty(e.ty), v.id)),
+            ExprKind::Var(v) => self.value(format_args!("load {}, ptr %v{}", IrType(e.ty), v.id)),
+            ExprKind::Mut(v) => format!("%v{}", v.id),
+            ExprKind::Construct(_, fields) => {
+                // Evaluate in source order but place each result at its
+                // declaration index. No heap or temporary buffer is needed.
+                let mut aggregate = String::from("zeroinitializer");
+                for (field, expr) in fields {
+                    let value = self.expr(expr);
+                    aggregate = self.value(format_args!(
+                        "insertvalue {} {aggregate}, {} {value}, {}",
+                        IrType(e.ty),
+                        IrType(expr.ty),
+                        field.id
+                    ));
+                }
+                aggregate
+            }
+            ExprKind::Field(base, field) => {
+                if let ExprKind::Var(var) = &base.kind {
+                    // Read only this field, even in an unoptimized build.
+                    let address = self.field_ptr(var, base.ty, field);
+                    self.record_hits(base.span);
+                    self.value(format_args!("load {}, ptr {address}", IrType(e.ty)))
+                } else {
+                    // A constructor or function return already holds a value.
+                    let value = self.expr(base);
+                    self.value(format_args!(
+                        "extractvalue {} {value}, {}",
+                        IrType(base.ty),
+                        field.id
+                    ))
+                }
+            }
             ExprKind::Call(name, args) => self.call(&name.text, args, e.ty),
             ExprKind::Unary(op, arg) => {
                 let val = self.expr(arg);
@@ -408,12 +480,17 @@ impl<'a> Procedure<'a> {
                 }
             }
         };
+        self.record_hits(e.span);
+        result
+    }
+
+    fn record_hits(&mut self, span: Span) {
         // Walk postorder so a child consumes its probe before its parent.
         // In particular, an unevaluated RHS must leave its bit clear even
         // when its short-circuit parent produces a value.
         if !self.probes.is_empty() {
             self.probes.retain(|(index, edit)| {
-                if e.span.start <= edit.start && edit.end <= e.span.end {
+                if span.start <= edit.start && edit.end <= span.end {
                     writeln!(self.body, "  call void @sc_hit(i64 {index})").unwrap();
                     false
                 } else {
@@ -421,7 +498,6 @@ impl<'a> Procedure<'a> {
                 }
             });
         }
-        result
     }
 
     fn short_circuit(&mut self, lhs: &str, op: Binary, rhs: &Expr) -> String {
@@ -470,7 +546,7 @@ impl<'a> Procedure<'a> {
             Gt => "sgt",
             Ge => "sge",
         };
-        self.value(format_args!("icmp {predicate} {} {lhs}, {rhs}", ty(t)))
+        self.value(format_args!("icmp {predicate} {} {lhs}, {rhs}", IrType(t)))
     }
 
     fn arithmetic(&mut self, name: &str, a: &str, b: &str, line: usize) -> String {
@@ -505,11 +581,13 @@ impl<'a> Procedure<'a> {
             if index > 0 {
                 arguments.push_str(", ");
             }
-            if name == "print" && arg.ty == Type::Bool {
+            if matches!(arg.kind, ExprKind::Mut(_)) {
+                write!(arguments, "ptr {val}").unwrap();
+            } else if name == "print" && arg.ty == Type::Bool {
                 let wide = self.value(format_args!("zext i1 {val} to i64"));
                 write!(arguments, "i64 {wide}").unwrap();
             } else {
-                write!(arguments, "{} {val}", ty(arg.ty)).unwrap();
+                write!(arguments, "{} {val}", IrType(arg.ty)).unwrap();
             }
         }
         let symbol = match name {
@@ -522,7 +600,7 @@ impl<'a> Procedure<'a> {
             writeln!(self.body, "  call void @{symbol}({arguments})").unwrap();
             String::new()
         } else {
-            self.value(format_args!("call {} @{symbol}({arguments})", ty(ret)))
+            self.value(format_args!("call {} @{symbol}({arguments})", IrType(ret)))
         }
     }
 }
@@ -572,6 +650,41 @@ mod tests {
         assert_eq!(entry.matches("alloca i64").count(), 2);
         assert!(!rest.contains("alloca"));
         assert!(!ir.contains("malloc"));
+    }
+
+    #[test]
+    fn field_updates_borrow_one_stack_slot_without_copying_the_struct() {
+        let ir = compile(
+            r#"
+            struct Player { ready: bool, name: str, health: int }
+            fn tick(mut p: Player) { p.health -= 1 }
+            fn main() {
+                let p = Player { name: "Ali", health: 100, ready: true }
+                tick(mut p)
+                print(p.health)
+            }"#,
+            false,
+        );
+        assert!(ir.contains("%s0 = type { i1, ptr, i64 }"));
+        assert!(ir.contains("define internal void @sc_fn_tick(ptr noalias %v0)"));
+        assert!(ir.contains("call void @sc_fn_tick(ptr %v0)"));
+        assert_eq!(ir.matches("alloca %s0").count(), 1);
+        assert!(ir.contains("getelementptr inbounds %s0, ptr %v0, i32 0, i32 2"));
+        assert!(!ir.contains("load %s0"));
+        assert!(!ir.contains("malloc"));
+    }
+
+    #[test]
+    fn field_access_preserves_probes_on_the_base_expression() {
+        let src = r#"
+            struct Flag { value: bool }
+            fn enabled(f: Flag) -> bool { return (f).value }
+            test "enabled" { assert enabled(Flag { value: true }) }
+        "#;
+        let program = crate::analyze(src).unwrap();
+        let close = src.find(").value").unwrap();
+        let ir = emit_probed(&program, src, &[Span::new(close, close + 1)]);
+        assert_eq!(ir.matches("call void @sc_hit(i64 0)").count(), 1);
     }
 
     #[test]

@@ -30,6 +30,18 @@ binary hashes, host CPU, inputs, expected answers, test counts and raw samples.
   sums the closed-form positions over the 512-frame horizontal cycle and
   47-frame jump. This measures integer game logic without graphics or input
   handling in the inner loop.
+- `player` passes two flat `Player` values to `hit(mut player, mut rival, 7)`.
+  The function updates health and score and calls a read-only health helper.
+  Each hit awards points equal to the health missing after the hit. Health
+  reaches zero after 15 hits and resets before the next one. The Python
+  check sums 835 points per complete life and a triangular sum for the rest.
+  The low three decimal digits of the answer carry remaining health. After
+  50 million frames the expected score is 2,783,333,160 and health is 65.
+  The test also checks out-of-order named fields, player names, a hit for
+  25 starting from 100 and a hit that exceeds the remaining health.
+  Both compilers must reject a missing `mut`, the same player passed twice
+  as `mut`, a write through a read-only parameter, and unknown, mistyped,
+  missing or duplicate fields.
 - `parity` exercises recursive Fibonacci, empty and inclusive ranges, loop
   control, short-circuiting, signed division and remainder, and UTF-8 equality.
   The harness deliberately triggers signed overflow for addition, subtraction,

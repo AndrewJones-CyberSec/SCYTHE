@@ -53,7 +53,7 @@ def validate_fixture(case):
         head, tail = source.replace("pub fn main()", "fn main()").split("fn main()")
         tests = tail[tail.index('test "'):]
         body = head.removeprefix("namespace twins\n\n").replace("priv fn ", "fn ") + tests
-        return body.replace("i64", "int")
+        return body.replace("priv struct ", "struct ").replace("i64", "int")
 
     a, b = (normalized(fixture(case, lang)) for lang in LANGUAGES)
     require(a == b, f"{case} kernels or tests have diverged")
@@ -150,6 +150,36 @@ def repair(project, name, malformed):
     return "restored and retested"
 
 
+def rejection(project, name, malformed):
+    project.write(malformed)
+    proc, _ = project.call("check", "--json", status=1)
+    result = json.loads(proc.stdout)
+    require(result["ok"] is False and result["diagnostics"], f"missing {name} diagnostic")
+    finding = result["diagnostics"][0]
+    return finding.splitlines()[0] if isinstance(finding, str) else finding["code"]
+
+
+def verify_player(project):
+    """Each defect starts from a valid pair of distinct, independently mutable players."""
+    call = "hit(mut player, mut rival, 7)"
+    fields = 'name: "Andrew", health: 100, score: 0'
+    rejected = {}
+    for name, correct, broken in [
+        ("missing_mut", call, "hit(player, mut rival, 7)"),
+        ("aliased_mut", call, "hit(mut player, mut player, 7)"),
+        ("write_readonly", "return player.health", "player.health = 50\n    return player.health"),
+        ("unknown_field", "return player.health", "return player.stamina"),
+        ("field_type", "player.health = 100", "player.health = false"),
+        ("missing_field", fields, 'name: "Andrew", health: 100'),
+        ("duplicate_field", fields, fields + ", health: 90"),
+    ]:
+        require(project.initial.count(correct) == 1, f"could not inject {name} error")
+        rejected[name] = rejection(project, name, project.initial.replace(correct, broken))
+    project.write(project.initial)
+    project.call("check")
+    return rejected
+
+
 def verify_parity(project):
     """Check the release binary's arithmetic guards and both tools' rejection paths."""
     project.run(42, 43)
@@ -186,13 +216,7 @@ def verify_parity(project):
     ]:
         require(original.count(correct) == 1, f"could not inject {name} error")
         malformed = original.replace(correct, broken)
-        project.write(malformed)
-        proc, _ = project.call("check", "--json", status=1)
-        result = json.loads(proc.stdout)
-        require(result["ok"] is False and result["diagnostics"], f"missing {name} diagnostic")
-        finding = result["diagnostics"][0]
-        diagnostic_checks[name] = (finding.splitlines()[0] if isinstance(finding, str)
-                                   else finding["code"])
+        diagnostic_checks[name] = rejection(project, name, malformed)
         repairs[name] = repair(project, name, malformed)
 
     if project.lang == "blood":
@@ -232,9 +256,28 @@ def game_score(n):
     return total(512, lambda t: 4 * min(t, 512 - t)) + total(47, lambda t: t * (47 - t) // 2)
 
 
+def player_score(frames):
+    # Each life awards 7, 14, ..., 98 and finally 100 points. A respawn
+    # happens on the next frame, leaving zero health visible on hit 15.
+    if frames <= 0:
+        return 100
+    lives, hits = divmod(frames, 15)
+    score = 835 * lives + 7 * hits * (hits + 1) // 2
+    health = 100 - 7 * hits if hits else 0
+    return score * 1000 + health
+
+
+# Independent answer, timed input, smaller probes, one-line arithmetic edit.
+WORKLOADS = {
+    "primes": (prime_count, 1_000_000, [1, 100], "return count"),
+    "game": (game_score, 50_000_000, [0, 513], "return score"),
+    "player": (player_score, 50_000_000, [0, 1, 14, 15, 16],
+               "return rival.score * 1000 + remaining(player)"),
+}
+
+
 def compare(case, projects, tools, runs, runtime_runs):
-    oracle, base, edit = ((prime_count, 1_000_000, "return count") if case == "primes"
-                          else (game_score, 50_000_000, "return score"))
+    oracle, base, _, edit = WORKLOADS[case]
     samples = {k: {lang: [] for lang in LANGUAGES}
                for k in ["build", "first_test", "check", "edit_check", "warm_test", "runtime"]}
     tests = {lang: [] for lang in LANGUAGES}
@@ -276,7 +319,8 @@ def compare(case, projects, tools, runs, runtime_runs):
 
 def verify(root, tools):
     projects, checks = {}, {}
-    for case, count in [("parity", 5), ("primes", 1), ("game", 1)]:
+    for case in ("parity", *WORKLOADS):
+        count = 5 if case == "parity" else 1
         validate_fixture(case)
         projects[case], checks[case] = {}, {}
         for lang in LANGUAGES:
@@ -290,10 +334,11 @@ def verify(root, tools):
             if case == "parity":
                 checks[case][lang].update(verify_parity(p))
             else:
-                inputs = [1, 100, 1_000_000] if case == "primes" else [0, 513, 50_000_000]
-                oracle = prime_count if case == "primes" else game_score
-                for n in inputs:
+                oracle, base, probes, _ = WORKLOADS[case]
+                for n in [*probes, base]:
                     p.run(n, oracle(n))
+                if case == "player":
+                    checks[case][lang]["rejected"] = verify_player(p)
     return projects, checks
 
 
@@ -348,7 +393,7 @@ def main():
         if not args.verify_only:
             report["measurements"] = {
                 case: compare(case, projects[case], tools, args.runs, args.runtime_runs)
-                for case in ("primes", "game")
+                for case in WORKLOADS
             }
     require(digests(tools) == report["sha256"], "a tool or fixture changed during comparison")
     if args.json:
@@ -358,8 +403,10 @@ def main():
     for lang in LANGUAGES:
         tests = sum(fixture[lang]["tests"]["passed"] for fixture in report["verified"].values())
         parity = report["verified"]["parity"][lang]
+        rejected = sum(len(fixture[lang].get("rejected", {}))
+                       for fixture in report["verified"].values())
         print(f"{lang}: {tests} passing tests, {len(parity['traps'])} expected traps,"
-              f" {len(parity['rejected'])} invalid inputs rejected")
+              f" {rejected} invalid inputs rejected")
         print("  " + ", ".join(f"{name}: {state}" for name, state in parity["repairs"].items()))
     for case, values in report.get("measurements", {}).items():
         print(f"\n{case:<16} {'Scythe (ms)':>14} {'Blood (ms)':>14}  pairs")

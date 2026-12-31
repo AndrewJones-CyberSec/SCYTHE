@@ -5,7 +5,7 @@ record which parts work. Only source with a successful check reaches LLVM.
 
 ## Syntax
 
-A UTF-8 `.scy` file contains functions and named tests. Line comments start
+A UTF-8 `.scy` file contains structs, functions and named tests. Line comments start
 with `//`. Names start with an ASCII letter or underscore and continue with
 letters, digits or underscores. Names are case sensitive. A newline, semicolon
 or closing brace ends a simple statement. Blocks have braces.
@@ -26,18 +26,21 @@ test "addition" {
 ```
 
 ```text
-file       = (function | test)+
+file       = (struct | function | test)+
+struct     = "struct" NAME "{" fields "}"
 function   = "fn" NAME "(" [params] ")" ["->" type] block
-params     = NAME ":" type ("," NAME ":" type)* [","]
+params     = param ("," param)* [","]
+param      = ["mut"] NAME ":" type
 test       = "test" STRING block
 block      = "{" statement* "}"
 statement  = "let" NAME [":" type] "=" expression
-           | NAME ("=" | "+=" | "-=" | "*=" | "/=" | "%=") expression
+           | NAME ["." NAME] ("=" | "+=" | "-=" | "*=" | "/=" | "%=") expression
            | "return" [expression] | "assert" expression | call
            | "if" expression block ["else" (block | if-statement)]
            | "while" expression block | "break" | "continue"
            | "for" NAME "in" expression (".." | "..=") expression block
-call       = NAME "(" [expression ("," expression)* [","]] ")"
+call       = NAME "(" [argument ("," argument)* [","]] ")"
+argument   = expression | "mut" NAME
 ```
 
 Expressions use literals, variable names, parentheses and function calls.
@@ -58,8 +61,8 @@ and call arguments evaluate left to right. Boolean AND and OR short-circuit.
   arithmetic require integers. `void` means no return value.
 - Every local has an initializer. `let` infers a fixed type and permits
   reassignment. An inner block may shadow an outer binding. Functions are
-  visible file-wide, including recursive calls. Parameters are passed by
-  value. Non-void functions must return on every path the checker tracks.
+  visible file-wide, including recursive calls. Ordinary parameters use
+  value semantics. Non-void functions must return on every path the checker tracks.
 - `for i in a..b` counts up with an exclusive end. `..=` includes the end.
   Both bounds evaluate exactly once before the loop. Empty descending ranges
   run zero iterations. The iterator is read-only. `continue` advances it.
@@ -67,6 +70,22 @@ and call arguments evaluate left to right. Boolean AND and OR short-circuit.
   returned to the host). Libraries and tests can be checked without an entry.
   Each named test runs in a separate process. Failed assertions stop that
   process. A test run never calls the program entry automatically.
+
+## Structs and mutation
+
+See [player.scy](examples/player.scy) for a complete example. Struct names
+start with an uppercase ASCII letter. Give each field a scalar type.
+Separate fields by commas or line breaks. Initialize each field exactly
+once by name, in any order. Initializers evaluate in the order written.
+Each struct is a distinct type. Use `p.health` to read a field and
+`p.health -= 5` to update it. Compare and print individual fields.
+
+Assigning a struct to another local makes an independent value. An ordinary
+struct parameter is read-only. Ordinary scalar parameters are local copies.
+A `mut` parameter can update its caller's variable. Mark both the parameter
+and the call, as in `damage(mut player, 25)`. Only a writable whole variable
+can be passed this way. Do not use it in any other argument to that call,
+including indirectly in an expression. Save a value to a local first.
 
 ## Built-ins
 
